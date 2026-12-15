@@ -13,7 +13,10 @@ class HabitProvider extends ChangeNotifier {
   // Fast lookup caches for high-performance rendering (O(1) lookups)
   final Map<String, Habit> _habitMap = {};
   final Map<String, int> _completionMap = {};
+  bool _isLoaded = false;
+  VoidCallback? onDataMutated;
 
+  bool get isLoaded => _isLoaded;
   List<Habit> get habits => _habits;
   List<HabitCompletion> get completions => _completions;
   List<HabitCategory> get categories => _categories;
@@ -61,6 +64,22 @@ class HabitProvider extends ChangeNotifier {
     }
 
     _rebuildFastLookup();
+    _isLoaded = true;
+    notifyListeners();
+  }
+
+  Future<void> replaceFromSync({
+    required List<Habit> habits,
+    required List<HabitCategory> categories,
+    required List<HabitCompletion> completions,
+  }) async {
+    _habits = List<Habit>.from(habits);
+    _categories = List<HabitCategory>.from(categories);
+    _completions = List<HabitCompletion>.from(completions);
+    _rebuildFastLookup();
+    await _saveHabits();
+    await _saveCategories();
+    await _saveCompletions();
     notifyListeners();
   }
 
@@ -99,6 +118,7 @@ class HabitProvider extends ChangeNotifier {
     _habits.add(newHabit);
     _habitMap[newHabit.id] = newHabit;
     _saveHabits();
+    onDataMutated?.call();
     notifyListeners();
   }
 
@@ -108,6 +128,7 @@ class HabitProvider extends ChangeNotifier {
       _habits[index] = habit;
       _habitMap[habit.id] = habit;
       _saveHabits();
+      onDataMutated?.call();
       notifyListeners();
     }
   }
@@ -119,6 +140,7 @@ class HabitProvider extends ChangeNotifier {
     _rebuildFastLookup();
     _saveHabits();
     _saveCompletions();
+    onDataMutated?.call();
     notifyListeners();
   }
 
@@ -135,6 +157,7 @@ class HabitProvider extends ChangeNotifier {
     );
     _categories.add(newCategory);
     _saveCategories();
+    onDataMutated?.call();
     notifyListeners();
   }
 
@@ -159,7 +182,7 @@ class HabitProvider extends ChangeNotifier {
       }
     }
     _saveHabits();
-    
+    onDataMutated?.call();
     notifyListeners();
   }
 
@@ -180,7 +203,7 @@ class HabitProvider extends ChangeNotifier {
       }
     }
     _saveHabits();
-
+    onDataMutated?.call();
     notifyListeners();
   }
 
@@ -236,6 +259,7 @@ class HabitProvider extends ChangeNotifier {
       _completionMap[key] = 1;
     }
     _saveCompletions();
+    onDataMutated?.call();
     notifyListeners();
   }
 
@@ -273,5 +297,151 @@ class HabitProvider extends ChangeNotifier {
 
   int getCompletionCountForDate(String habitId, DateTime date) {
     return getCompletionValue(habitId, date);
+  }
+
+  bool isScheduledOn(Habit habit, DateTime date) {
+    if (habit.frequency == HabitFrequency.daily) return true;
+    if (habit.selectedDays.isEmpty) return true;
+    return habit.selectedDays.contains(date.weekday);
+  }
+
+  void setCompletionValue(String habitId, DateTime date, int value) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final targetDate = DateTime(date.year, date.month, date.day);
+    if (targetDate != today) return;
+
+    final habit = _habitMap[habitId];
+    if (habit == null) return;
+
+    final key = _dateKey(habitId, targetDate);
+    final clamped = value.clamp(0, habit.dailyTarget);
+    final index = _completions.indexWhere(
+      (c) =>
+          c.habitId == habitId &&
+          c.date.year == targetDate.year &&
+          c.date.month == targetDate.month &&
+          c.date.day == targetDate.day,
+    );
+
+    if (clamped == 0) {
+      if (index != -1) {
+        _completions.removeAt(index);
+      }
+      _completionMap.remove(key);
+    } else {
+      final updated = HabitCompletion(
+        habitId: habitId,
+        date: targetDate,
+        currentValue: clamped,
+        status: CompletionStatus.completed,
+      );
+      if (index != -1) {
+        _completions[index] = updated;
+      } else {
+        _completions.add(updated);
+      }
+      _completionMap[key] = clamped;
+    }
+
+    _saveCompletions();
+    onDataMutated?.call();
+    notifyListeners();
+  }
+
+  int getCurrentStreak(String habitId) {
+    final habit = _habitMap[habitId];
+    if (habit == null) return 0;
+
+    final now = DateTime.now();
+    var cursor = DateTime(now.year, now.month, now.day);
+
+    // If today is scheduled but not yet completed, start checking from yesterday
+    // so an ongoing streak stays visible before today's check-in.
+    if (!isCompleted(habitId, cursor)) {
+      cursor = cursor.subtract(const Duration(days: 1));
+    }
+
+    int streak = 0;
+    for (int i = 0; i < 3660; i++) {
+      if (!isScheduledOn(habit, cursor)) {
+        cursor = cursor.subtract(const Duration(days: 1));
+        continue;
+      }
+      if (isCompleted(habitId, cursor)) {
+        streak++;
+        cursor = cursor.subtract(const Duration(days: 1));
+      } else {
+        break;
+      }
+    }
+    return streak;
+  }
+
+  int getBestStreak(String habitId) {
+    final habit = _habitMap[habitId];
+    if (habit == null) return 0;
+
+    final completedDates = _completions
+        .where((c) => c.habitId == habitId && c.currentValue >= habit.dailyTarget)
+        .map((c) => DateTime(c.date.year, c.date.month, c.date.day))
+        .toSet()
+        .toList()
+      ..sort();
+
+    if (completedDates.isEmpty) return 0;
+
+    int best = 0;
+    int current = 0;
+    var cursor = completedDates.first;
+    final last = completedDates.last;
+    final dateSet = completedDates.toSet();
+
+    while (!cursor.isAfter(last)) {
+      if (!isScheduledOn(habit, cursor)) {
+        cursor = cursor.add(const Duration(days: 1));
+        continue;
+      }
+      if (dateSet.contains(cursor)) {
+        current++;
+        if (current > best) best = current;
+      } else {
+        current = 0;
+      }
+      cursor = cursor.add(const Duration(days: 1));
+    }
+    return best;
+  }
+
+  int getTotalCompletedDays(String habitId) {
+    final habit = _habitMap[habitId];
+    if (habit == null) return 0;
+    return _completions
+        .where((c) => c.habitId == habitId && c.currentValue >= habit.dailyTarget)
+        .length;
+  }
+
+  double getMonthlyCompletionRate(String habitId, DateTime month) {
+    final habit = _habitMap[habitId];
+    if (habit == null) return 0.0;
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final daysInMonth = DateUtils.getDaysInMonth(month.year, month.month);
+
+    int scheduledDays = 0;
+    int completedDays = 0;
+    for (int d = 1; d <= daysInMonth; d++) {
+      final date = DateTime(month.year, month.month, d);
+      if (date.isAfter(today)) break;
+      if (isScheduledOn(habit, date)) {
+        scheduledDays++;
+        if (isCompleted(habitId, date)) {
+          completedDays++;
+        }
+      }
+    }
+    if (scheduledDays == 0) return 0.0;
+    return completedDays / scheduledDays;
   }
 }

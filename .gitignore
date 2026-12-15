@@ -81,3 +81,9 @@ analysis*.txt
 analyze*.txt
 *.iml
 smart_todo_app.iml
+
+# Local agent skill & teardown scratch artifacts
+.agents/
+skills-lock.json
+teardowns/
+

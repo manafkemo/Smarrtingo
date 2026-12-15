@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../providers/mcp_provider.dart';
 import '../utils/theme.dart';
 import '../screens/profile_screen.dart';
 import '../screens/dashboard_screen.dart';
 import '../screens/emergency_mode/emergency_mode_screen.dart';
+import 'mcp_connect_sheet.dart';
 
 
 class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
@@ -15,6 +18,11 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
+    McpProvider? mcp;
+    try {
+      mcp = Provider.of<McpProvider>(context);
+    } catch (_) {}
+
     return AppBar(
       backgroundColor: AppColors.white,
       elevation: 0,
@@ -26,6 +34,56 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
         },
       ),
       actions: [
+        if (mcp != null)
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: Tooltip(
+              message: 'Connect AI Agent (MCP)',
+              child: InkWell(
+                onTap: () => McpConnectSheet.show(context),
+                borderRadius: BorderRadius.circular(20),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: AppColors.primary.withValues(alpha: 0.25),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: mcp.isConnected ? Colors.green : Colors.orange,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Icon(
+                        Icons.hub_outlined,
+                        size: 16,
+                        color: AppColors.primary,
+                      ),
+                      const SizedBox(width: 4),
+                      const Text(
+                        'MCP',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         // Emergency Mode Button
         IconButton(
           icon: const Icon(Icons.crisis_alert_rounded, color: Colors.deepOrangeAccent, size: 28),

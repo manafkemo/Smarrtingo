@@ -11,7 +11,10 @@ class TaskProvider extends ChangeNotifier {
   List<TaskCategory> _categories = []; // Custom + Defaults
   TaskCategory? _selectedCategory;
   final AudioPlayer _audioPlayer = AudioPlayer();
+  bool _isLoaded = false;
+  VoidCallback? onDataMutated;
 
+  bool get isLoaded => _isLoaded;
   List<Task> get tasks => _sortTasks(_tasks);
   List<TaskCategory> get categories => _categories;
   TaskCategory? get selectedCategory => _selectedCategory;
@@ -210,6 +213,19 @@ class TaskProvider extends ChangeNotifier {
   Future<void> _initialize() async {
     await _loadCategories();
     await _loadTasks();
+    _isLoaded = true;
+    notifyListeners();
+  }
+
+  Future<void> replaceFromSync({
+    required List<Task> tasks,
+    required List<TaskCategory> categories,
+  }) async {
+    _tasks = List<Task>.from(tasks);
+    _categories = List<TaskCategory>.from(categories);
+    await _saveCategories();
+    await _saveTasks();
+    notifyListeners();
   }
 
   // --- Category Management ---
@@ -217,6 +233,7 @@ class TaskProvider extends ChangeNotifier {
   void addCategory(TaskCategory category) {
     _categories.add(category);
     _saveCategories();
+    onDataMutated?.call();
     notifyListeners();
   }
 
@@ -237,6 +254,7 @@ class TaskProvider extends ChangeNotifier {
           }
       }
       if (taskUpdated) _saveTasks();
+      onDataMutated?.call();
     }
   }
 
@@ -248,6 +266,7 @@ class TaskProvider extends ChangeNotifier {
     
     _categories.removeWhere((c) => c.id == id);
     _saveCategories();
+    onDataMutated?.call();
     notifyListeners();
   }
 
@@ -284,6 +303,7 @@ class TaskProvider extends ChangeNotifier {
   void addTask(Task task) {
     _tasks.add(task);
     _saveTasks();
+    onDataMutated?.call();
     notifyListeners();
   }
 
@@ -292,6 +312,7 @@ class TaskProvider extends ChangeNotifier {
     if (index != -1) {
       _tasks[index] = task;
       _saveTasks();
+      onDataMutated?.call();
       notifyListeners();
     }
   }
@@ -299,6 +320,7 @@ class TaskProvider extends ChangeNotifier {
   void deleteTask(String id) {
     _tasks.removeWhere((t) => t.id == id);
     _saveTasks();
+    onDataMutated?.call();
     notifyListeners();
   }
 
@@ -307,6 +329,7 @@ class TaskProvider extends ChangeNotifier {
     if (index != -1) {
       _tasks[index] = _tasks[index].copyWith(isPinned: !_tasks[index].isPinned);
       _saveTasks();
+      onDataMutated?.call();
       notifyListeners();
     }
   }
@@ -366,6 +389,7 @@ class TaskProvider extends ChangeNotifier {
         }
 
         _saveTasks();
+        onDataMutated?.call();
         notifyListeners();
     }
   }

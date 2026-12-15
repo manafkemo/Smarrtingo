@@ -4,10 +4,12 @@ import 'package:intl/intl.dart';
 
 import '../models/task_model.dart';
 import '../providers/task_provider.dart';
+import '../providers/mcp_provider.dart';
 import '../widgets/task_tile.dart';
 import '../widgets/category_card.dart';
 import '../widgets/delete_confirmation_dialog.dart';
 import '../widgets/task_detail_sheet.dart';
+import '../widgets/mcp_connect_sheet.dart';
 import '../utils/theme.dart';
 import 'add_task_screen.dart';
 import 'add_category_screen.dart'; // Import the new screen
@@ -37,15 +39,137 @@ class _HomeScreenState extends State<HomeScreen> {
     const TimerScreen(), // Placeholder
   ];
 
+  Widget _buildStickyMcpBanner(BuildContext context, McpProvider mcp) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.primary.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: AppColors.primary.withValues(alpha: 0.25),
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: AppColors.primary,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(
+              Icons.hub_outlined,
+              color: Colors.white,
+              size: 18,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Use Smarttingo with any AI Agent?',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  mcp.isConnected
+                      ? 'Your unique MCP is ready — configure or copy prompt'
+                      : 'Get setup steps or copy a ready-to-send agent prompt',
+                  style: TextStyle(fontSize: 11, color: Colors.grey[700]),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          TextButton(
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: () => McpConnectSheet.show(context, initialTab: 1),
+            child: const Text(
+              'Prompt',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.primary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+              elevation: 0,
+            ),
+            onPressed: () => McpConnectSheet.show(context, initialTab: 0),
+            child: const Text(
+              'Setup MCP',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+            ),
+          ),
+          IconButton(
+            icon: Icon(Icons.close, size: 16, color: Colors.grey[600]),
+            padding: const EdgeInsets.only(left: 4),
+            constraints: const BoxConstraints(),
+            tooltip: 'Dismiss',
+            onPressed: () {
+              mcp.dismissBanner();
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'You can open MCP setup anytime using the top MCP button.',
+                  ),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    McpProvider? mcp;
+    try {
+      mcp = Provider.of<McpProvider>(context);
+    } catch (_) {}
+
     return Scaffold(
       // backgroundColor: AppColors.white, // Removed to use theme background
       appBar: CustomAppBar(currentTab: _currentTab),
       body: SafeArea(
-        child: IndexedStack(
-          index: _currentTab,
-          children: _screens,
+        child: Column(
+          children: [
+            if (mcp != null && !mcp.bannerDismissed)
+              _buildStickyMcpBanner(context, mcp),
+            Expanded(
+              child: IndexedStack(
+                index: _currentTab,
+                children: _screens,
+              ),
+            ),
+          ],
         ),
       ),
       bottomNavigationBar: BottomNavigationBar(

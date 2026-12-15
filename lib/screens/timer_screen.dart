@@ -23,6 +23,7 @@ class _TimerScreenState extends State<TimerScreen> with TickerProviderStateMixin
 
   // Guard so we don't fire the celebration twice.
   bool _celebrationTriggered = false;
+  TimerProvider? _timerProvider;
 
   @override
   void initState() {
@@ -32,24 +33,28 @@ class _TimerScreenState extends State<TimerScreen> with TickerProviderStateMixin
     _audioPlayer.setPlayerMode(PlayerMode.lowLatency);
     _audioPlayer.audioCache.prefix = '';
     _audioPlayer.setSource(AssetSource('assist/audio/done.mp3'));
+  }
 
-    // Hook into the provider so we are notified when the background timer ends.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final timerProvider = context.read<TimerProvider>();
-      timerProvider.onTimerDone = () {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final provider = context.read<TimerProvider>();
+    if (_timerProvider != provider) {
+      _timerProvider?.onTimerDone = null;
+      _timerProvider = provider;
+      _timerProvider!.onTimerDone = () {
         if (!_celebrationTriggered && mounted) {
           _celebrationTriggered = true;
-          _playDoneCelebration(timerProvider.totalDuration);
+          _playDoneCelebration(_timerProvider!.totalDuration);
         }
       };
-    });
+    }
   }
 
   @override
   void dispose() {
     // Un-register the callback when leaving the screen.
-    final timerProvider = context.read<TimerProvider>();
-    timerProvider.onTimerDone = null;
+    _timerProvider?.onTimerDone = null;
 
     _confettiController.dispose();
     _audioPlayer.dispose();

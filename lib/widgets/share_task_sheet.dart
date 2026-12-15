@@ -593,7 +593,9 @@ class _ShareTaskSheetState extends State<ShareTaskSheet> {
               child: Center(
                 child: iconData is IconData
                     ? Icon(iconData, color: color, size: 28)
-                    : const Icon(Icons.share, color: Colors.blue, size: 28), // Placeholder
+                    : iconData is FaIconData
+                        ? FaIcon(iconData, color: color, size: 28)
+                        : const Icon(Icons.share, color: Colors.blue, size: 28), // Placeholder
               ),
             ),
             const SizedBox(height: 8),

@@ -6,6 +6,7 @@ import 'providers/theme_provider.dart';
 import 'providers/task_provider.dart';
 import 'providers/habit_provider.dart';
 import 'providers/timer_provider.dart';
+import 'providers/mcp_provider.dart';
 import 'services/deepseek_service.dart';
 import 'services/gemini_service.dart';
 import 'utils/theme.dart';
@@ -35,6 +36,13 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => TaskProvider()),
         ChangeNotifierProvider(create: (_) => HabitProvider()),
         ChangeNotifierProvider(create: (_) => TimerProvider()),
+        ChangeNotifierProvider<McpProvider>(
+          lazy: false,
+          create: (context) => McpProvider(
+            taskProvider: context.read<TaskProvider>(),
+            habitProvider: context.read<HabitProvider>(),
+          ),
+        ),
         Provider(create: (_) => GeminiService()),
         Provider(create: (_) => DeepSeekService()),
       ],

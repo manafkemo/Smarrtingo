@@ -484,12 +484,13 @@ export const HabitsView: React.FC<Props> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
           marginBottom: 14,
           gap: 12,
         }}
       >
         <h2 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>Habit Tracker</h2>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <div
             style={{
               display: 'inline-flex',

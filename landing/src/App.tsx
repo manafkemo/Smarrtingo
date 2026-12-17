@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Laptop, Monitor, RefreshCw, Smartphone, Terminal } from 'lucide-react';
+import { Check, Copy, Download, Laptop, Monitor, RefreshCw, Smartphone, TabletSmartphone, Terminal } from 'lucide-react';
 import { Navbar } from './components/Navbar';
 import { HeroInteractive } from './components/HeroInteractive';
 import { SplitSystemShowcase } from './components/SplitSystemShowcase';
@@ -37,10 +37,11 @@ export const App: React.FC = () => {
   };
 
   const platformIcon = (id: string) => {
-    if (id === 'windows') return <Monitor size={15} />;
-    if (id === 'macos') return <Laptop size={15} />;
-    if (id === 'linux') return <Terminal size={15} />;
-    return <Smartphone size={15} />;
+    if (id === 'windows') return <Monitor size={16} />;
+    if (id === 'mac') return <Laptop size={16} />;
+    if (id === 'linux') return <Terminal size={16} />;
+    if (id === 'iphone') return <Smartphone size={16} />;
+    return <TabletSmartphone size={16} />;
   };
 
   return (
@@ -146,6 +147,14 @@ export const App: React.FC = () => {
                   <span>Windows · macOS · Linux</span>
                 </div>
                 <div className="laptop-bezel">
+                  <div className="laptop-chrome">
+                    <span className="chrome-dots" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                    <span className="chrome-title mono">Smarttingo · Local Rust Store</span>
+                  </div>
                   <img
                     src="/assets/app/desktop-tasks.png"
                     alt="Smarttingo Desktop Tauri application"
@@ -153,9 +162,13 @@ export const App: React.FC = () => {
                 </div>
               </div>
 
-              <div className="sync-beam-pill" aria-hidden="true">
-                <RefreshCw size={14} />
-                <span className="mono">15s Local Sync</span>
+              <div className="sync-beam-wrap" aria-hidden="true">
+                <span className="sync-beam-line" />
+                <div className="sync-beam-pill">
+                  <RefreshCw size={14} />
+                  <span className="mono">15s Local Sync</span>
+                </div>
+                <span className="sync-beam-line" />
               </div>
 
               <div className="device-card phone-card">
@@ -164,15 +177,11 @@ export const App: React.FC = () => {
                   <span>iOS · Android · Web</span>
                 </div>
                 <div className="phone-bezel">
-                  <div className="phone-notch" />
+                  <div className="phone-island" aria-hidden="true" />
                   <div className="phone-screen">
-                    <div className="phone-header">
-                      <SmarttingoMascot size={22} fixed color="#0F5257" />
-                      <strong>Habit Streaks</strong>
-                    </div>
                     <img
-                      src="/assets/app/desktop-habits.png"
-                      alt="Smarttingo Mobile Flutter habits streak tracker"
+                      src="/assets/app/mobile-tasks.png"
+                      alt="Smarttingo Mobile Flutter synced tasks view"
                     />
                   </div>
                 </div>
@@ -246,12 +255,12 @@ export const App: React.FC = () => {
                 className="closing-top-illo"
               />
               <h2>
-                Let’s build the task system you’ve been{' '}
-                <em className="serif-italic">looking for</em>
+                Choose your device and{' '}
+                <em className="serif-italic">install Smarttingo</em>
               </h2>
               <p>
-                Pick your target platform below to build or run Smarttingo locally — then link your
-                AI agents over your private MCP URL.
+                Pick Windows, Mac, Linux, iPhone, or Android below — install locally in seconds
+                with automatic cross-device sync.
               </p>
             </div>
 
@@ -280,19 +289,33 @@ export const App: React.FC = () => {
 
               <div className="closing-cmd-row">
                 <div>
-                  <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-strong)' }}>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-strong)' }}>
+                    {selectedDownload.packageLabel}
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 2 }}>
                     {selectedDownload.detail}
                   </div>
                   <code className="mono closing-cmd-code">{selectedDownload.command}</code>
                 </div>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => void handleCopyCommand(selectedDownload.command)}
-                >
-                  {copiedCmd ? <Check size={15} /> : <Copy size={15} />}
-                  <span>{copiedCmd ? 'Copied!' : 'Copy Build Command'}</span>
-                </button>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <a
+                    href={selectedDownload.installUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn-primary"
+                  >
+                    <Download size={15} />
+                    <span>Install for {selectedDownload.name}</span>
+                  </a>
+                  <button
+                    type="button"
+                    className="os-pill-btn"
+                    onClick={() => void handleCopyCommand(selectedDownload.command)}
+                  >
+                    {copiedCmd ? <Check size={14} /> : <Copy size={14} />}
+                    <span>{copiedCmd ? 'Copied!' : 'Copy Command'}</span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -326,16 +349,16 @@ export const App: React.FC = () => {
 
               <div className="footer-col">
                 <h5>Platforms</h5>
-                <a href="#download">Windows (.exe)</a>
-                <a href="#download">macOS (.dmg)</a>
-                <a href="#download">Linux (AppImage / .deb)</a>
-                <a href="#download">Flutter Mobile + Web</a>
+                <a href="#download">Windows</a>
+                <a href="#download">Mac</a>
+                <a href="#download">Linux</a>
+                <a href="#download">iPhone &amp; Android</a>
               </div>
             </footer>
 
             <div className="footer-bottom">
-              <span>© {new Date().getFullYear()} Smarttingo. Local Rust + Flutter + MCP.</span>
-              <span>Built without in-app AI bloat.</span>
+              <span>© {new Date().getFullYear()} Smarttingo.</span>
+              <span>Built By Manaf Kemo</span>
             </div>
           </div>
         </section>

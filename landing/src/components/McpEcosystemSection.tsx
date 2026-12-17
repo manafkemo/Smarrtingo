@@ -124,18 +124,22 @@ export const McpEcosystemSection: React.FC = () => {
           </p>
         </div>
 
-        {/* Visual 3-Node Architecture Flow */}
+        {/* Refined 3-Node Architecture Flow */}
         <div className="mcp-pipeline-bar" aria-label="Smarttingo MCP architecture">
           <div className="pipe-node">
             <span className="pipe-kicker">1 · LOCAL DISK</span>
             <strong>Rust + Flutter JSON</strong>
           </div>
-          <ArrowRight size={18} color="var(--accent)" className="pipe-arrow" />
+          <span className="pipe-arrow-badge" aria-hidden="true">
+            <ArrowRight size={15} />
+          </span>
           <div className="pipe-node pipe-center">
             <span className="pipe-kicker">2 · ISOLATED ENDPOINT</span>
             <strong className="mono">/u/{slug}/mcp</strong>
           </div>
-          <ArrowRight size={18} color="var(--accent)" className="pipe-arrow" />
+          <span className="pipe-arrow-badge" aria-hidden="true">
+            <ArrowRight size={15} />
+          </span>
           <div className="pipe-node">
             <span className="pipe-kicker">3 · EXTERNAL AGENTS</span>
             <strong>16 Tools · 6 Resources</strong>

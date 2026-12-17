@@ -163,9 +163,6 @@ export const HeroInteractive: React.FC<HeroInteractiveProps> = ({ onCelebrate })
             <a href="#download" className="btn-primary">
               {HERO_COPY.ctaPrimary}
             </a>
-            <a href="#mcp" className="btn-link">
-              {HERO_COPY.ctaSecondary} -&gt;
-            </a>
           </div>
 
           <p className="hero-platform-note">{HERO_COPY.platformNote}</p>

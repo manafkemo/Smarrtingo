@@ -2,11 +2,10 @@ export const HERO_COPY = {
   headlineLead: 'The local task system you’ll',
   headlineAccent: 'actually own.',
   subheadline:
-    'Capture tasks, spin a 60-minute rotary focus dial, and build 52-week habits in Rust and Flutter — while Claude, Cursor, or any bot reads your store via /u/{slug}/mcp.',
-  ctaPrimary: 'Download Desktop',
-  ctaSecondary: 'Configure MCP',
+    'Plan your tasks, lock in 60-minute deep focus, and build lasting streaks on your device — ready for Claude, Cursor, or any AI agent whenever you want.',
+  ctaPrimary: 'Download',
   platformNote:
-    'Available natively on Windows (.exe), macOS (.dmg), Linux, Android, iOS, and Web',
+    'Available natively for Windows, Mac, Linux, iPhone, and Android',
 };
 
 export interface HeroTask {
@@ -239,26 +238,42 @@ export const COMPARE_ROWS = [
 export const DOWNLOAD_TARGETS = [
   {
     id: 'windows',
-    name: 'Windows (.exe)',
-    detail: 'Windows 10/11 desktop app built with Rust + Tauri v2',
+    name: 'Windows',
+    packageLabel: 'Windows 10 / 11 (.exe installer)',
+    detail: 'Native Tauri v2 + Rust desktop installer for Windows.',
+    installUrl: 'https://github.com/manafkemo/Smarrtingo/releases/latest',
     command: 'cd Desktop && npm install && npm run tauri build',
   },
   {
-    id: 'macos',
-    name: 'macOS (.dmg)',
-    detail: 'Apple Silicon & Intel native Tauri v2 bundle',
+    id: 'mac',
+    name: 'Mac',
+    packageLabel: 'macOS Apple Silicon & Intel (.dmg)',
+    detail: 'Universal native macOS Tauri v2 + Rust bundle.',
+    installUrl: 'https://github.com/manafkemo/Smarrtingo/releases/latest',
     command: 'cd Desktop && npm install && npm run tauri build',
   },
   {
     id: 'linux',
-    name: 'Linux (AppImage / .deb)',
-    detail: 'Fast Rust + WebKitGTK desktop package',
+    name: 'Linux',
+    packageLabel: 'Linux (.AppImage / .deb)',
+    detail: 'Fast Rust + WebKitGTK desktop package for Linux.',
+    installUrl: 'https://github.com/manafkemo/Smarrtingo/releases/latest',
     command: 'cd Desktop && npm install && npm run tauri build',
   },
   {
-    id: 'flutter-mcp',
-    name: 'Flutter Mobile + Self-Hosted MCP',
-    detail: 'Run the Flutter app alongside the FastAPI multi-tenant MCP server',
-    command: 'cd mcp_server && uv run smarttingo-mcp-http --port 8765',
+    id: 'iphone',
+    name: 'iPhone',
+    packageLabel: 'iOS 15+ (Flutter app)',
+    detail: 'Native Flutter mobile app with 15s sync and rotary focus dial.',
+    installUrl: 'https://github.com/manafkemo/Smarrtingo/releases/latest',
+    command: 'flutter pub get && flutter build ios',
+  },
+  {
+    id: 'android',
+    name: 'Android',
+    packageLabel: 'Android 10+ (.apk)',
+    detail: 'Native Flutter Android package synced with your private MCP workspace.',
+    installUrl: 'https://github.com/manafkemo/Smarrtingo/releases/latest',
+    command: 'flutter pub get && flutter build apk --release',
   },
 ];

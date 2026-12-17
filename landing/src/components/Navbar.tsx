@@ -33,13 +33,13 @@ export const Navbar: React.FC<NavbarProps> = ({ theme, onToggleTheme }) => {
             {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
           </button>
 
-          <a href="#mcp" className="btn-link header-connect-link" style={{ fontSize: 13.5 }}>
-            Connect MCP
+          <a href="#download" className="btn-link header-connect-link" style={{ fontSize: 13.5 }}>
+            Sign Up
           </a>
 
           <a href="#download" className="btn-primary btn-sm">
-            <span className="cta-desktop">Download Desktop</span>
-            <span className="cta-mobile">Download</span>
+            <span className="cta-desktop">Get Started</span>
+            <span className="cta-mobile">Get Started</span>
           </a>
         </div>
       </div>

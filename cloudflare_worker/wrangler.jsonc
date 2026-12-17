@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "smarttingo-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-17",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.25
+    }
+  },
+  "vars": {
+    "SMARTTINGO_AUTH_MODE": "better_auth"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "smarttingo-db",
+      "database_id": "9e9c5298-c8e2-483c-825f-41e65c3af9f1",
+      "migrations_dir": "drizzle"
+    }
+  ]
+}

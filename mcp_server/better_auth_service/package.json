@@ -1,0 +1,13 @@
+{
+  "name": "smarttingo-better-auth",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "migrate": "node migrate.mjs"
+  },
+  "dependencies": {
+    "better-auth": "^1.2.0"
+  }
+}

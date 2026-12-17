@@ -13,12 +13,17 @@ const WEBHOOK_SECRET = process.env.SMARTTINGO_BETTER_AUTH_WEBHOOK_SECRET ?? "";
 async function notifySmarttingoWebhook(event: string, user: Record<string, unknown>) {
   if (!WEBHOOK_SECRET) return;
   const body = JSON.stringify({ event, user });
-  const sig = crypto.createHmac("sha256", WEBHOOK_SECRET).update(body).digest("hex");
+  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const sig = crypto
+    .createHmac("sha256", WEBHOOK_SECRET)
+    .update(`${timestamp}.${body}`)
+    .digest("hex");
 
   await fetch(`${SMARTTINGO_MCP_SERVER_URL}/api/webhooks/better-auth`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      "X-Smarttingo-Timestamp": timestamp,
       "X-Smarttingo-Signature": `sha256=${sig}`,
     },
     body,

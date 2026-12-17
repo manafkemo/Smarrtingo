@@ -3,6 +3,7 @@ from __future__ import annotations
 import hmac
 import hashlib
 import json
+import re
 import secrets
 import time
 import uuid
@@ -133,6 +134,18 @@ def _resolve_category(
     raise ValueError(f"Unknown task category '{category_id}'. Call list_categories first.")
 
 
+_COLOR_HEX_RE = re.compile(r"^[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
+
+
+def _clean_text(value: str, *, field: str, max_len: int, allow_empty: bool = False) -> str:
+    cleaned = value.strip()
+    if not allow_empty and not cleaned:
+        raise ValueError(f"{field} cannot be empty.")
+    if len(cleaned) > max_len:
+        raise ValueError(f"{field} exceeds maximum length of {max_len} characters.")
+    return cleaned
+
+
 def _format_task_dict(task: TaskModel) -> dict[str, Any]:
     data = task.model_dump()
     data["priorityLabel"] = PRIORITY_LABELS.get(task.priority, "none")
@@ -232,13 +245,19 @@ def create_mcp_server(
         repeat_interval: int = 1,
     ) -> dict[str, Any]:
         user_id = _require_user_id(repo)
-        if not title.strip():
-            raise ValueError("Task title cannot be empty.")
+        clean_title = _clean_text(title, field="Task title", max_len=300)
+        clean_desc = _clean_text(description, field="Task description", max_len=10_000, allow_empty=True)
+        if subtasks and len(subtasks) > 100:
+            raise ValueError("Cannot attach more than 100 subtasks.")
+        if repeat_interval < 1 or repeat_interval > 365:
+            raise ValueError("repeat_interval must be between 1 and 365.")
 
         prio = _parse_priority(priority)
         assert prio is not None
         category = _resolve_category(repo, user_id, category_id)
-        due_iso = due_date or datetime.now(timezone.utc).isoformat()
+        due_iso = due_date.strip() if due_date else datetime.now(timezone.utc).isoformat()
+        if len(due_iso) > 64:
+            raise ValueError("Invalid due_date length.")
 
         repeat_cfg: RepeatConfigModel | None = None
         if repeat_frequency:
@@ -247,19 +266,23 @@ def create_mcp_server(
                 raise ValueError("repeat_frequency must be daily, weekly, monthly, or yearly.")
             repeat_cfg = RepeatConfigModel(
                 frequency=REPEAT_BY_NAME[freq_key],
-                interval=max(1, repeat_interval),
+                interval=repeat_interval,
             )
 
         subtask_models = [
-            SubTaskModel(id=f"sub_{uuid.uuid4().hex[:10]}", title=st.strip(), isCompleted=False)
+            SubTaskModel(
+                id=f"sub_{uuid.uuid4().hex[:10]}",
+                title=_clean_text(st, field="Subtask title", max_len=300),
+                isCompleted=False,
+            )
             for st in (subtasks or [])
             if st.strip()
         ]
 
         task = TaskModel(
             id=f"{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}",
-            title=title.strip(),
-            description=description.strip(),
+            title=clean_title,
+            description=clean_desc,
             priority=prio,
             category=category,
             isCompleted=False,
@@ -293,11 +316,11 @@ def create_mcp_server(
 
         updates: dict[str, Any] = {}
         if title is not None:
-            if not title.strip():
-                raise ValueError("Task title cannot be empty.")
-            updates["title"] = title.strip()
+            updates["title"] = _clean_text(title, field="Task title", max_len=300)
         if description is not None:
-            updates["description"] = description
+            updates["description"] = _clean_text(
+                description, field="Task description", max_len=10_000, allow_empty=True
+            )
         if priority is not None:
             updates["priority"] = _parse_priority(priority)
         if category_id is not None:
@@ -334,9 +357,10 @@ def create_mcp_server(
             raise ValueError(f"Task '{task_id}' not found.")
         if not title.strip():
             raise ValueError("Subtask title cannot be empty.")
+        clean_sub_title = _clean_text(title, field="Subtask title", max_len=300)
         new_sub = SubTaskModel(
             id=f"sub_{uuid.uuid4().hex[:10]}",
-            title=title.strip(),
+            title=clean_sub_title,
             isCompleted=False,
         )
         updated = repo.upsert_task(
@@ -394,15 +418,18 @@ def create_mcp_server(
         name: str, color_hex: str = "#0F5257", icon_code_point: int = 0xE148
     ) -> dict[str, Any]:
         user_id = _require_user_id(repo)
-        if not name.strip():
-            raise ValueError("Category name cannot be empty.")
+        clean_name = _clean_text(name, field="Category name", max_len=120)
         cleaned_hex = color_hex.strip().lstrip("#")
+        if not _COLOR_HEX_RE.fullmatch(cleaned_hex):
+            raise ValueError("color_hex must be a 6-digit or 8-digit hex string (e.g. #0F5257).")
         if len(cleaned_hex) == 6:
             cleaned_hex = f"FF{cleaned_hex}"
         color_val = int(cleaned_hex, 16)
+        if icon_code_point < 0 or icon_code_point > 0x10FFFF:
+            raise ValueError("icon_code_point must be a valid Unicode code point.")
         cat = TaskCategoryModel(
             id=f"cat_{uuid.uuid4().hex[:8]}",
-            name=name.strip(),
+            name=clean_name,
             iconCodePoint=icon_code_point,
             colorValue=color_val,
         )
@@ -444,16 +471,22 @@ def create_mcp_server(
         icon_code_point: int = 0xE5CA,
     ) -> dict[str, Any]:
         user_id = _require_user_id(repo)
-        if not name.strip():
-            raise ValueError("Habit name cannot be empty.")
+        clean_name = _clean_text(name, field="Habit name", max_len=200)
+        if daily_target < 1 or daily_target > 1000:
+            raise ValueError("daily_target must be between 1 and 1000.")
+        days = selected_days or [1, 2, 3, 4, 5, 6, 7]
+        if any(d < 1 or d > 7 for d in days) or len(days) > 7:
+            raise ValueError("selected_days must contain up to 7 weekday numbers (1..7).")
         freq_idx = 0 if frequency.strip().lower() == "daily" else 1
         habit = HabitModel(
             id=str(uuid.uuid4()),
-            name=name.strip(),
-            category=category.strip() if category else None,
-            dailyTarget=max(1, daily_target),
+            name=clean_name,
+            category=_clean_text(category, field="Category", max_len=120, allow_empty=True)
+            if category
+            else None,
+            dailyTarget=daily_target,
             frequency=freq_idx,
-            selectedDays=selected_days or [1, 2, 3, 4, 5, 6, 7],
+            selectedDays=days,
             colorValue=color_value,
             iconCodePoint=icon_code_point,
             createdAt=utc_now_iso(),
@@ -468,6 +501,8 @@ def create_mcp_server(
         habit_id: str, date_iso: str | None = None, delta: int = 1
     ) -> dict[str, Any]:
         user_id = _require_user_id(repo)
+        if delta < -1000 or delta > 1000:
+            raise ValueError("delta must be between -1000 and 1000.")
         try:
             comp = repo.log_habit_progress(
                 user_id, habit_id, date_iso=date_iso, delta=delta
@@ -510,11 +545,16 @@ def create_mcp_server(
         stuck_on: str | None = None, task_id: str | None = None
     ) -> dict[str, Any]:
         user_id = _require_user_id(repo)
+        clean_stuck = (
+            _clean_text(stuck_on, field="stuck_on", max_len=1000, allow_empty=True)
+            if stuck_on is not None
+            else None
+        )
         selected_task = repo.get_task(user_id, task_id) if task_id else None
         pending = repo.list_tasks(user_id, status="pending")
         overdue = repo.list_tasks(user_id, status="overdue")
         return {
-            "stuckOn": stuck_on,
+            "stuckOn": clean_stuck,
             "selectedTask": _format_task_dict(selected_task) if selected_task else None,
             "topPendingAndOverdueTasks": [
                 {"id": t.id, "title": t.title, "priority": PRIORITY_LABELS.get(t.priority, "none")}

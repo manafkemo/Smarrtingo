@@ -1,14 +1,43 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import sys
 
 import uvicorn
 
-from .config import Settings
+from .config import Settings, is_https_or_loopback, is_loopback_host
 from .mcp_app import InternalSlugSigner, create_mcp_server, stdio_user_id_var
 from .repository import SqliteSmarttingoRepository
+from .security import redact_sensitive_text
+
+
+class RedactingLogFilter(logging.Filter):
+    """Strips private `/u/smt_u_...` capability slugs and `smt_tok_...` secrets from log records."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = redact_sensitive_text(record.msg)
+        if record.args:
+            if isinstance(record.args, tuple):
+                record.args = tuple(
+                    redact_sensitive_text(a) if isinstance(a, str) else a for a in record.args
+                )
+            elif isinstance(record.args, dict):
+                record.args = {
+                    k: redact_sensitive_text(v) if isinstance(v, str) else v
+                    for k, v in record.args.items()
+                }
+        return True
+
+
+def _install_log_redaction() -> None:
+    flt = RedactingLogFilter()
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access", "fastapi", "smarttingo_mcp"):
+        lg = logging.getLogger(name)
+        if not any(isinstance(f, RedactingLogFilter) for f in lg.filters):
+            lg.addFilter(flt)
 
 
 def main() -> None:
@@ -40,6 +69,14 @@ def main() -> None:
     if args.command == "serve":
         host = args.host or settings.host
         port = args.port or settings.port
+        _install_log_redaction()
+        if not is_loopback_host(host) and not is_https_or_loopback(settings.public_base_url):
+            logging.getLogger("smarttingo_mcp").warning(
+                "Binding to non-loopback host '%s' while SMARTTINGO_PUBLIC_BASE_URL is '%s'. "
+                "Place Smarttingo behind TLS termination and set SMARTTINGO_PUBLIC_BASE_URL=https://...",
+                host,
+                settings.public_base_url,
+            )
         uvicorn.run(
             "smarttingo_mcp.api:app",
             host=host,

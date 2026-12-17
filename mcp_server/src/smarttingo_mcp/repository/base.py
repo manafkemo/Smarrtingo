@@ -37,8 +37,9 @@ class SmarttingoRepository(ABC):
         email: str,
         password: str,
         device_id: str | None = None,
+        guest_token: str | None = None,
     ) -> tuple[UserProfileModel, str]:
-        """Create (or upgrade guest) user and return ``(profile, raw_mcp_token)``."""
+        """Create (or upgrade verified guest) user and return ``(profile, raw_mcp_token)``."""
 
     @abstractmethod
     def authenticate_user(self, *, email: str, password: str) -> UserProfileModel | None:
@@ -58,6 +59,7 @@ class SmarttingoRepository(ABC):
         full_name: str,
         email: str | None = None,
         device_id: str | None = None,
+        guest_token: str | None = None,
         issue_fresh_token: bool = True,
     ) -> tuple[UserProfileModel, str | None]:
         """Provision or update an account authenticated by Better Auth and ensure a unique MCP."""

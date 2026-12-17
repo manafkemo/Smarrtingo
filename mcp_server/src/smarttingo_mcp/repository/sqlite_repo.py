@@ -24,6 +24,7 @@ from ..models import (
 )
 from ..recurrence import get_next_occurrence, parse_iso_datetime
 from ..security import (
+    constant_time_equals,
     generate_mcp_slug,
     generate_mcp_token,
     generate_user_id,
@@ -45,9 +46,10 @@ class SqliteSmarttingoRepository(SmarttingoRepository):
     @contextmanager
     def _conn(self) -> Iterator[sqlite3.Connection]:
         with self._lock:
-            conn = sqlite3.connect(self._db_path, check_same_thread=False)
+            conn = sqlite3.connect(self._db_path, timeout=30.0, check_same_thread=False)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys = ON;")
+            conn.execute("PRAGMA busy_timeout = 5000;")
             conn.execute("PRAGMA journal_mode = WAL;")
             try:
                 yield conn
@@ -146,6 +148,17 @@ class SqliteSmarttingoRepository(SmarttingoRepository):
                     PRIMARY KEY (user_id, habit_id, completion_date),
                     FOREIGN KEY (user_id, habit_id) REFERENCES habits(user_id, id) ON DELETE CASCADE
                 );
+
+                CREATE TABLE IF NOT EXISTS user_tokens (
+                    token_hash TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    device_id TEXT,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_user_tokens_user
+                    ON user_tokens(user_id);
                 """
             )
 
@@ -182,6 +195,24 @@ class SqliteSmarttingoRepository(SmarttingoRepository):
                 ),
             )
 
+    def _find_verified_guest(
+        self, conn: sqlite3.Connection, device_id: str | None, guest_token: str | None
+    ) -> sqlite3.Row | None:
+        if not device_id or not guest_token:
+            return None
+        cleaned_token = guest_token.strip()
+        if not cleaned_token.startswith("smt_tok_"):
+            return None
+        guest_row = conn.execute(
+            "SELECT * FROM users WHERE device_id = ? AND is_guest = 1 AND active = 1",
+            (device_id.strip(),),
+        ).fetchone()
+        if guest_row is None:
+            return None
+        if not constant_time_equals(guest_row["mcp_token_hash"], hash_secret(cleaned_token)):
+            return None
+        return guest_row
+
     def register_user(
         self,
         *,
@@ -189,6 +220,7 @@ class SqliteSmarttingoRepository(SmarttingoRepository):
         email: str,
         password: str,
         device_id: str | None = None,
+        guest_token: str | None = None,
     ) -> tuple[UserProfileModel, str]:
         normalized_email = email.strip().lower()
         now = utc_now_iso()
@@ -202,37 +234,44 @@ class SqliteSmarttingoRepository(SmarttingoRepository):
             if existing_email is not None:
                 raise DuplicateEmailError("An account with this email already exists.")
 
-            # Upgrade guest account if device_id matches an existing guest workspace.
-            if device_id:
-                guest_row = conn.execute(
-                    "SELECT * FROM users WHERE device_id = ? AND is_guest = 1 AND active = 1",
-                    (device_id,),
+            # Upgrade guest account ONLY when caller proves ownership via the guest's active token.
+            guest_row = self._find_verified_guest(conn, device_id, guest_token)
+            if guest_row is not None:
+                raw_token = generate_mcp_token()
+                conn.execute(
+                    """
+                    UPDATE users
+                    SET full_name = ?, email = ?, password_hash = ?, is_guest = 0,
+                        mcp_token_hash = ?, mcp_token_prefix = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        full_name.strip(),
+                        normalized_email,
+                        pwd_hash,
+                        hash_secret(raw_token),
+                        token_prefix(raw_token),
+                        now,
+                        guest_row["id"],
+                    ),
+                )
+                updated = conn.execute(
+                    "SELECT * FROM users WHERE id = ?",
+                    (guest_row["id"],),
                 ).fetchone()
-                if guest_row is not None:
-                    raw_token = generate_mcp_token()
-                    conn.execute(
-                        """
-                        UPDATE users
-                        SET full_name = ?, email = ?, password_hash = ?, is_guest = 0,
-                            mcp_token_hash = ?, mcp_token_prefix = ?, updated_at = ?
-                        WHERE id = ?
-                        """,
-                        (
-                            full_name.strip(),
-                            normalized_email,
-                            pwd_hash,
-                            hash_secret(raw_token),
-                            token_prefix(raw_token),
-                            now,
-                            guest_row["id"],
-                        ),
-                    )
-                    updated = conn.execute(
-                        "SELECT * FROM users WHERE id = ?",
-                        (guest_row["id"],),
-                    ).fetchone()
-                    assert updated is not None
-                    return self._row_to_user(updated), raw_token
+                assert updated is not None
+                return self._row_to_user(updated), raw_token
+
+            # Never claim another guest's device_id column if unverified
+            bind_device_id = (
+                device_id.strip()
+                if device_id
+                and conn.execute(
+                    "SELECT 1 FROM users WHERE device_id = ?", (device_id.strip(),)
+                ).fetchone()
+                is None
+                else None
+            )
 
             user_id = generate_user_id()
             slug = generate_mcp_slug()
@@ -249,7 +288,7 @@ class SqliteSmarttingoRepository(SmarttingoRepository):
                     full_name.strip(),
                     normalized_email,
                     pwd_hash,
-                    device_id,
+                    bind_device_id,
                     slug,
                     hash_secret(raw_token),
                     token_prefix(raw_token),
@@ -321,6 +360,7 @@ class SqliteSmarttingoRepository(SmarttingoRepository):
         full_name: str,
         email: str | None = None,
         device_id: str | None = None,
+        guest_token: str | None = None,
         issue_fresh_token: bool = True,
     ) -> tuple[UserProfileModel, str | None]:
         ext_id = external_id.strip()
@@ -343,37 +383,40 @@ class SqliteSmarttingoRepository(SmarttingoRepository):
                         email = COALESCE(?, email),
                         is_guest = 0,
                         active = 1,
-                        mcp_token_hash = COALESCE(?, mcp_token_hash),
-                        mcp_token_prefix = COALESCE(?, mcp_token_prefix),
                         updated_at = ?
                     WHERE id = ?
                     """,
                     (
                         clean_name,
                         norm_email,
-                        hash_secret(raw_token) if raw_token else None,
-                        token_prefix(raw_token) if raw_token else None,
                         now,
                         ext_id,
                     ),
                 )
+                if raw_token is not None:
+                    cleaned_dev = device_id.strip() if device_id and device_id.strip() else None
+                    if cleaned_dev is not None:
+                        conn.execute(
+                            "DELETE FROM user_tokens WHERE user_id = ? AND device_id = ?",
+                            (ext_id, cleaned_dev),
+                        )
+                    conn.execute(
+                        """
+                        INSERT INTO user_tokens (token_hash, user_id, device_id, created_at)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (hash_secret(raw_token), ext_id, cleaned_dev, now),
+                    )
                 updated = conn.execute("SELECT * FROM users WHERE id = ?", (ext_id,)).fetchone()
                 assert updated is not None
                 return self._row_to_user(updated), raw_token
 
-            # If a guest workspace exists for this device_id, migrate its tasks/habits to external_id.
-            guest_row = None
-            if device_id:
-                guest_row = conn.execute(
-                    "SELECT * FROM users WHERE device_id = ? AND is_guest = 1 AND active = 1",
-                    (device_id.strip(),),
-                ).fetchone()
-
+            # Upgrade guest workspace ONLY if valid guest_token proves ownership
+            guest_row = self._find_verified_guest(conn, device_id, guest_token)
             if guest_row is not None:
                 old_id = guest_row["id"]
                 preserved_slug = guest_row["mcp_slug"]
                 raw_token = generate_mcp_token()
-                # Release UNIQUE constraints on the temporary guest row before re-parenting
                 conn.execute(
                     "UPDATE users SET mcp_slug = ?, mcp_token_hash = ? WHERE id = ?",
                     (f"__migrating_{old_id}", f"__migrating_{old_id}", old_id),
@@ -396,19 +439,25 @@ class SqliteSmarttingoRepository(SmarttingoRepository):
                         now,
                     ),
                 )
-                # Re-parent guest data cleanly to the Better Auth user ID
-                for table in (
-                    "task_categories",
-                    "tasks",
-                    "habits",
-                    "habit_categories",
-                    "habit_completions",
-                ):
-                    conn.execute(f"UPDATE {table} SET user_id = ? WHERE user_id = ?", (ext_id, old_id))
+                conn.execute("UPDATE task_categories SET user_id = ? WHERE user_id = ?", (ext_id, old_id))
+                conn.execute("UPDATE tasks SET user_id = ? WHERE user_id = ?", (ext_id, old_id))
+                conn.execute("UPDATE habits SET user_id = ? WHERE user_id = ?", (ext_id, old_id))
+                conn.execute("UPDATE habit_categories SET user_id = ? WHERE user_id = ?", (ext_id, old_id))
+                conn.execute("UPDATE habit_completions SET user_id = ? WHERE user_id = ?", (ext_id, old_id))
                 conn.execute("DELETE FROM users WHERE id = ?", (old_id,))
                 row = conn.execute("SELECT * FROM users WHERE id = ?", (ext_id,)).fetchone()
                 assert row is not None
                 return self._row_to_user(row), raw_token
+
+            bind_device_id = (
+                device_id.strip()
+                if device_id
+                and conn.execute(
+                    "SELECT 1 FROM users WHERE device_id = ?", (device_id.strip(),)
+                ).fetchone()
+                is None
+                else None
+            )
 
             slug = generate_mcp_slug()
             raw_token = generate_mcp_token()
@@ -423,7 +472,7 @@ class SqliteSmarttingoRepository(SmarttingoRepository):
                     ext_id,
                     clean_name,
                     norm_email,
-                    device_id.strip() if device_id else None,
+                    bind_device_id,
                     slug,
                     hash_secret(raw_token),
                     token_prefix(raw_token),
@@ -478,25 +527,43 @@ class SqliteSmarttingoRepository(SmarttingoRepository):
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
 
     def resolve_mcp_token(self, token: str) -> UserProfileModel | None:
-        if not token:
+        cleaned = token.strip()
+        if not cleaned or not cleaned.startswith("smt_tok_"):
             return None
-        digest = hash_secret(token.strip())
+        digest = hash_secret(cleaned)
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT * FROM users WHERE mcp_token_hash = ? AND active = 1",
                 (digest,),
             ).fetchone()
-            return self._row_to_user(row) if row is not None else None
+            if row is not None and constant_time_equals(row["mcp_token_hash"], digest):
+                return self._row_to_user(row)
+
+            tok_row = conn.execute(
+                """
+                SELECT u.*, ut.token_hash AS tok_hash
+                FROM user_tokens ut
+                JOIN users u ON u.id = ut.user_id
+                WHERE ut.token_hash = ? AND u.active = 1
+                """,
+                (digest,),
+            ).fetchone()
+            if tok_row is not None and constant_time_equals(tok_row["tok_hash"], digest):
+                return self._row_to_user(tok_row)
+            return None
 
     def resolve_mcp_slug(self, mcp_slug: str) -> UserProfileModel | None:
-        if not mcp_slug:
+        cleaned = mcp_slug.strip()
+        if not cleaned or not cleaned.startswith("smt_u_"):
             return None
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT * FROM users WHERE mcp_slug = ? AND active = 1",
-                (mcp_slug.strip(),),
+                (cleaned,),
             ).fetchone()
-            return self._row_to_user(row) if row is not None else None
+            if row is None or not constant_time_equals(row["mcp_slug"], cleaned):
+                return None
+            return self._row_to_user(row)
 
     def rotate_mcp_credentials(
         self, user_id: str, *, rotate_slug: bool = True, rotate_token: bool = True
@@ -514,6 +581,8 @@ class SqliteSmarttingoRepository(SmarttingoRepository):
             new_token_hash = hash_secret(raw_token) if raw_token else row["mcp_token_hash"]
             new_token_prefix = token_prefix(raw_token) if raw_token else row["mcp_token_prefix"]
 
+            if rotate_token:
+                conn.execute("DELETE FROM user_tokens WHERE user_id = ?", (user_id,))
             conn.execute(
                 """
                 UPDATE users

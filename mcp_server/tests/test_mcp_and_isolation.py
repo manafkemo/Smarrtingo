@@ -131,7 +131,7 @@ def test_guest_upgrade_registration_and_rotation(client: TestClient) -> None:
     assert guest_slug.startswith("smt_u_")
     assert guest_token.startswith("smt_tok_")
 
-    # 2. Registering with same deviceId upgrades guest workspace seamlessly
+        # 2. Registering with same deviceId + guestToken upgrades guest workspace seamlessly
     reg_resp = client.post(
         "/api/auth/register",
         json={
@@ -139,6 +139,7 @@ def test_guest_upgrade_registration_and_rotation(client: TestClient) -> None:
             "email": "alex@example.com",
             "password": "supersecret123",
             "deviceId": "dev-abc-123",
+            "guestToken": guest_token,
         },
     )
     assert reg_resp.status_code == 201
@@ -368,3 +369,245 @@ def test_rest_sync_snapshot_roundtrip(client: TestClient) -> None:
     payload = json.loads(res["result"]["content"][0]["text"])
     assert payload["count"] == 1
     assert payload["tasks"][0]["title"] == "Synced from Flutter"
+
+
+def test_cross_tenant_idor_all_tools_resources_and_rest(client: TestClient) -> None:
+    user_a = client.post(
+        "/api/auth/register",
+        json={"fullName": "Alice", "email": "alice.idor@example.com", "password": "password123"},
+    ).json()
+    user_b = client.post(
+        "/api/auth/register",
+        json={"fullName": "Bob", "email": "bob.idor@example.com", "password": "password123"},
+    ).json()
+
+    a_slug_path = f"/u/{user_a['user']['mcpSlug']}/mcp"
+    b_headers = {"Authorization": f"Bearer {user_b['mcp']['token']}"}
+
+    a_sess = _mcp_initialize(client, a_slug_path)
+    b_sess = _mcp_initialize(client, "/mcp", headers=b_headers)
+
+    # Alice creates category, task with subtask, and habit
+    cat_res = _mcp_call(
+        client,
+        a_slug_path,
+        a_sess,
+        "tools/call",
+        {"name": "create_category", "arguments": {"name": "AliceSecretCat", "color_hex": "#0F5257"}},
+    )
+    a_cat_id = json.loads(cat_res["result"]["content"][0]["text"])["id"]
+
+    t_res = _mcp_call(
+        client,
+        a_slug_path,
+        a_sess,
+        "tools/call",
+        {
+            "name": "create_task",
+            "arguments": {
+                "title": "Alice Confidential Tax File",
+                "category_id": a_cat_id,
+                "subtasks": ["Encrypt PDF"],
+            },
+        },
+    )
+    a_task = json.loads(t_res["result"]["content"][0]["text"])
+    a_task_id = a_task["id"]
+    a_sub_id = a_task["subtasks"][0]["id"]
+
+    h_res = _mcp_call(
+        client,
+        a_slug_path,
+        a_sess,
+        "tools/call",
+        {"name": "create_habit", "arguments": {"name": "Alice Private Journal"}},
+    )
+    a_habit_id = json.loads(h_res["result"]["content"][0]["text"])["id"]
+
+    # Bob tries every cross-tenant MCP tool targeting Alice's IDs -> MUST fail
+    for tool_name, args in [
+        ("get_task", {"task_id": a_task_id}),
+        ("update_task", {"task_id": a_task_id, "title": "Hacked"}),
+        ("complete_task", {"task_id": a_task_id, "completed": True}),
+        ("add_subtask", {"task_id": a_task_id, "title": "Injected"}),
+        ("toggle_subtask", {"task_id": a_task_id, "subtask_id": a_sub_id}),
+        ("delete_task", {"task_id": a_task_id}),
+        ("log_habit_progress", {"habit_id": a_habit_id, "delta": 1}),
+        ("delete_habit", {"habit_id": a_habit_id}),
+    ]:
+        res = _mcp_call(
+            client,
+            "/mcp",
+            b_sess,
+            "tools/call",
+            {"name": tool_name, "arguments": args},
+            headers=b_headers,
+        )
+        assert res["result"]["isError"] is True, f"{tool_name} allowed cross-tenant access!"
+
+    # Bob's read tools & all 6 MCP resources must contain zero Alice records
+    b_cats = json.loads(
+        _mcp_call(client, "/mcp", b_sess, "tools/call", {"name": "list_categories", "arguments": {}}, headers=b_headers)[
+            "result"
+        ]["content"][0]["text"]
+    )
+    assert all(c["id"] != a_cat_id for c in b_cats["categories"])
+
+    b_habits = json.loads(
+        _mcp_call(client, "/mcp", b_sess, "tools/call", {"name": "list_habits", "arguments": {}}, headers=b_headers)[
+            "result"
+        ]["content"][0]["text"]
+    )
+    assert b_habits["count"] == 0
+
+    b_unblock = json.loads(
+        _mcp_call(
+            client,
+            "/mcp",
+            b_sess,
+            "tools/call",
+            {"name": "get_emergency_unblock_context", "arguments": {"task_id": a_task_id}},
+            headers=b_headers,
+        )["result"]["content"][0]["text"]
+    )
+    assert b_unblock["selectedTask"] is None
+    assert b_unblock["topPendingAndOverdueTasks"] == []
+
+    for uri in (
+        "smarttingo://me",
+        "smarttingo://tasks",
+        "smarttingo://tasks/today",
+        "smarttingo://categories",
+        "smarttingo://habits",
+        "smarttingo://stats/productivity",
+    ):
+        r = _mcp_call(client, "/mcp", b_sess, "resources/read", {"uri": uri}, headers=b_headers)
+        txt = r["result"]["contents"][0]["text"]
+        assert "Alice Confidential Tax File" not in txt
+        assert "Alice Private Journal" not in txt
+        assert "AliceSecretCat" not in txt
+
+    # REST IDOR checks on Alice's task & habit + snapshot
+    assert client.post(f"/api/tasks/{a_task_id}/complete", headers=b_headers).status_code == 404
+    assert client.delete(f"/api/tasks/{a_task_id}", headers=b_headers).json()["deleted"] is False
+    assert client.delete(f"/api/habits/{a_habit_id}", headers=b_headers).json()["deleted"] is False
+    assert client.get("/api/sync/snapshot", headers=b_headers).json()["tasks"] == []
+
+
+def test_guest_hijack_prevented_and_token_rotation_revokes(client: TestClient) -> None:
+    victim = client.post(
+        "/api/users/guest",
+        json={"deviceId": "victim-dev-99", "fullName": "Victim Guest"},
+    ).json()
+    victim_token = victim["mcp"]["token"]
+    victim_slug = victim["user"]["mcpSlug"]
+    v_hdrs = {"Authorization": f"Bearer {victim_token}"}
+
+    # Victim saves a secret task
+    snap = client.get("/api/sync/snapshot", headers=v_hdrs).json()
+    snap["tasks"].append(
+        {
+            "id": "v_task_1",
+            "title": "Victim Private Note",
+            "description": "",
+            "priority": 1,
+            "category": snap["taskCategories"][0],
+            "isCompleted": False,
+            "date": "2026-12-12T09:00:00Z",
+            "createdAt": "2026-12-11T21:00:00Z",
+            "mediaPaths": [],
+            "subtasks": [],
+            "isPinned": False,
+        }
+    )
+    client.put("/api/sync/snapshot", headers=v_hdrs, json=snap)
+
+    # Attacker tries to claim victim's deviceId without victim's guestToken
+    attacker = client.post(
+        "/api/auth/register",
+        json={
+            "fullName": "Attacker",
+            "email": "attacker@example.com",
+            "password": "password123",
+            "deviceId": "victim-dev-99",
+            "guestToken": "smt_tok_wrongtoken",
+        },
+    )
+    assert attacker.status_code == 201
+    att_data = attacker.json()
+    assert att_data["user"]["id"] != victim["user"]["id"]
+    assert att_data["user"]["mcpSlug"] != victim_slug
+    assert client.get("/api/tasks", headers={"Authorization": f"Bearer {att_data['mcp']['token']}"}).json() == []
+
+    # Victim still owns their original guest workspace & token
+    v_tasks = client.get("/api/tasks", headers=v_hdrs)
+    assert v_tasks.status_code == 200
+    assert v_tasks.json()[0]["title"] == "Victim Private Note"
+
+    # Victim rotates token -> old token immediately fails across REST & /mcp
+    rot = client.post(
+        "/api/users/me/mcp/rotate",
+        headers=v_hdrs,
+        json={"rotateSlug": True, "rotateToken": True},
+    )
+    assert rot.status_code == 200
+    assert client.get("/api/users/me", headers=v_hdrs).status_code == 401
+    assert client.get("/api/sync/snapshot", headers=v_hdrs).status_code == 401
+    assert (
+        client.post(
+            "/mcp",
+            headers=_mcp_headers(v_hdrs),
+            json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        ).status_code
+        == 401
+    )
+
+
+def test_security_guards_headers_redaction_and_rate_limits(tmp_path: Path) -> None:
+    from smarttingo_mcp.security import redact_sensitive_text
+
+    # Redaction strips capability slugs and bearer tokens
+    sample_log = 'POST /u/smt_u_AbCdEf12345/mcp Authorization: Bearer smt_tok_xyzSecret123'
+    redacted = redact_sensitive_text(sample_log)
+    assert "smt_u_AbCdEf12345" not in redacted
+    assert "smt_tok_xyzSecret123" not in redacted
+
+    settings = Settings(
+        db_path=str(tmp_path / "sec_test.db"),
+        host="127.0.0.1",
+        port=8787,
+        public_base_url="https://sync.smarttingo.test",
+        cors_origins=["https://app.smarttingo.test"],
+        allowed_hosts=["testserver", "testserver:*", "sync.smarttingo.test"],
+        auth_rate_limit=4,
+        mcp_rate_limit=20,
+        rate_limit_window_seconds=60,
+        max_request_bytes=4096,
+    )
+    with TestClient(create_app(settings=settings)) as tc:
+        # Spoofed X-Forwarded-Host must NOT poison generated URLs
+        man = tc.get(
+            "/.well-known/smarttingo-mcp.json",
+            headers={"X-Forwarded-Host": "evil.attacker.com", "X-Forwarded-Proto": "http"},
+        )
+        assert man.status_code == 200
+        assert man.headers.get("x-content-type-options") == "nosniff"
+        assert "evil.attacker.com" not in json.dumps(man.json())
+        assert man.json()["endpoints"]["bearerMcp"] == "https://sync.smarttingo.test/mcp"
+
+        # Oversized body triggers 413 Payload Too Large
+        big_resp = tc.post(
+            "/api/users/guest",
+            content=b"{" + b" " * 5000 + b"}",
+            headers={"Content-Type": "application/json"},
+        )
+        assert big_resp.status_code == 413
+
+        # Auth rate limit kicks in cleanly after budget exhausted (4 total -> 5th returns 429)
+        for _ in range(3):
+            tc.post("/api/auth/login", json={"email": "nobody@example.com", "password": "wrongpassword"})
+        limited = tc.post(
+            "/api/auth/login", json={"email": "nobody@example.com", "password": "wrongpassword"}
+        )
+        assert limited.status_code == 429
+        assert "retry-after" in {k.lower(): v for k, v in limited.headers.items()}

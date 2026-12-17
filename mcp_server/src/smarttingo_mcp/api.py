@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
@@ -9,11 +10,12 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .better_auth import BetterAuthBridge
 from .config import Settings
 from .mcp_app import InternalSlugSigner, create_mcp_server
+from .security import SlidingWindowRateLimiter, redact_sensitive_text
 from .models import (
     AuthConfigModel,
     AuthResponseModel,
@@ -41,6 +43,133 @@ from .repository import (
 )
 
 _PER_USER_MCP_RE = re.compile(r"^/u/([^/]+)/mcp$")
+_AUTH_RATE_PREFIXES = (
+    "/api/auth/",
+    "/api/users/guest",
+    "/api/users/me/mcp/rotate",
+)
+
+
+class _BodyTooLargeError(Exception):
+    pass
+
+
+class SecurityGuardMiddleware:
+    """Enforces rate limiting, request body caps, and security response headers across REST & MCP."""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        settings: Settings,
+        limiter: SlidingWindowRateLimiter,
+    ) -> None:
+        self._app = app
+        self._settings = settings
+        self._limiter = limiter
+
+    @staticmethod
+    def _client_ip(scope: Scope) -> str:
+        client = scope.get("client")
+        if isinstance(client, tuple) and client:
+            return str(client[0])
+        return "unknown"
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        client_ip = self._client_ip(scope)
+
+        # 1. Sliding-window rate limiting
+        if any(path.startswith(p) for p in _AUTH_RATE_PREFIXES):
+            bucket = f"auth:{client_ip}"
+            allowed, retry_after = self._limiter.check(
+                bucket,
+                limit=self._settings.auth_rate_limit,
+                window_seconds=self._settings.rate_limit_window_seconds,
+            )
+            if not allowed:
+                resp = JSONResponse(
+                    {"detail": "Too many authentication requests. Please retry later."},
+                    status_code=429,
+                    headers={"Retry-After": str(retry_after)},
+                )
+                await resp(scope, receive, send)
+                return
+        elif path == "/mcp" or _PER_USER_MCP_RE.match(path):
+            bucket = f"mcp:{client_ip}"
+            allowed, retry_after = self._limiter.check(
+                bucket,
+                limit=self._settings.mcp_rate_limit,
+                window_seconds=self._settings.rate_limit_window_seconds,
+            )
+            if not allowed:
+                resp = JSONResponse(
+                    {"detail": "MCP rate limit exceeded. Please slow down."},
+                    status_code=429,
+                    headers={"Retry-After": str(retry_after)},
+                )
+                await resp(scope, receive, send)
+                return
+
+        # 2. Declared Content-Length check
+        max_bytes = self._settings.max_request_bytes
+        for hk, hv in scope.get("headers", []):
+            if hk.lower() == b"content-length":
+                try:
+                    if int(hv.decode("latin-1")) > max_bytes:
+                        resp = JSONResponse(
+                            {"detail": f"Request payload exceeds {max_bytes} byte limit."},
+                            status_code=413,
+                        )
+                        await resp(scope, receive, send)
+                        return
+                except ValueError:
+                    pass
+
+        # 3. Streamed body size guard
+        total_bytes = 0
+
+        async def bounded_receive() -> Message:
+            nonlocal total_bytes
+            msg = await receive()
+            if msg.get("type") == "http.request":
+                body_chunk = msg.get("body", b"")
+                total_bytes += len(body_chunk)
+                if total_bytes > max_bytes:
+                    raise _BodyTooLargeError()
+            return msg
+
+        sensitive_path = (
+            path.startswith("/api/") or path == "/mcp" or _PER_USER_MCP_RE.match(path) is not None
+        )
+
+        async def secure_send(msg: Message) -> None:
+            if msg.get("type") == "http.response.start":
+                hdrs = list(msg.get("headers", []))
+                hdrs.extend(
+                    [
+                        (b"x-content-type-options", b"nosniff"),
+                        (b"x-frame-options", b"DENY"),
+                        (b"referrer-policy", b"no-referrer"),
+                    ]
+                )
+                if sensitive_path:
+                    hdrs.append((b"cache-control", b"no-store"))
+                msg = {**msg, "headers": hdrs}
+            await send(msg)
+
+        try:
+            await self._app(scope, bounded_receive, secure_send)
+        except _BodyTooLargeError:
+            resp = JSONResponse(
+                {"detail": f"Request payload exceeds {max_bytes} byte limit."},
+                status_code=413,
+            )
+            await resp(scope, receive, secure_send)
 
 
 def build_mcp_bundle(
@@ -202,21 +331,38 @@ def create_app(
         lifespan=lifespan,
     )
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=cfg.cors_origins,
-        allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
+    effective_cors = (
+        [o for o in cfg.cors_origins if o != "*"]
+        if cfg.enforce_https_remote
+        else cfg.cors_origins
     )
 
-    def _base_url(request: Request) -> str:
-        forwarded_proto = request.headers.get("x-forwarded-proto")
-        forwarded_host = request.headers.get("x-forwarded-host")
-        if forwarded_host:
-            proto = forwarded_proto or "https"
-            return f"{proto}://{forwarded_host}".rstrip("/")
-        return str(request.base_url).rstrip("/")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=effective_cors,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Accept",
+            "Mcp-Session-Id",
+            "X-Smarttingo-Signature",
+            "X-Smarttingo-Timestamp",
+            "X-Guest-Token",
+        ],
+    )
+
+    @app.exception_handler(Exception)
+    async def _safe_unhandled_exception(_request: Request, exc: Exception) -> JSONResponse:
+        logging.getLogger("smarttingo_mcp").error(
+            "Unhandled server error: %s", redact_sensitive_text(str(exc))
+        )
+        return JSONResponse({"detail": "Internal server error."}, status_code=500)
+
+    def _base_url(_request: Request) -> str:
+        # Always anchor generated endpoints on configured public_base_url to prevent Host-header poisoning.
+        return cfg.public_base_url.rstrip("/")
 
     def _require_auth_user(
         authorization: str | None = Header(default=None),
@@ -322,6 +468,7 @@ def create_app(
         payload: BetterAuthExchangeRequest,
         request: Request,
         authorization: str | None = Header(default=None),
+        x_guest_token: str | None = Header(default=None),
     ) -> AuthResponseModel:
         raw_cred = payload.sessionToken
         if not raw_cred and authorization and authorization.lower().startswith("bearer "):
@@ -344,6 +491,7 @@ def create_app(
             full_name=identity.full_name,
             email=identity.email,
             device_id=payload.deviceId,
+            guest_token=payload.guestToken or x_guest_token,
             issue_fresh_token=True,
         )
         return AuthResponseModel(
@@ -359,10 +507,15 @@ def create_app(
     async def better_auth_webhook(
         request: Request,
         x_smarttingo_signature: str | None = Header(default=None),
+        x_smarttingo_timestamp: str | None = Header(default=None),
     ) -> dict[str, Any]:
         raw_body = await request.body()
-        if not ba_bridge.verify_webhook_signature(raw_body, x_smarttingo_signature):
-            raise HTTPException(status_code=401, detail="Invalid Better Auth webhook signature.")
+        if not ba_bridge.verify_webhook_signature(
+            raw_body, x_smarttingo_signature, x_smarttingo_timestamp
+        ):
+            raise HTTPException(
+                status_code=401, detail="Invalid or replayed Better Auth webhook signature."
+            )
 
         parsed = BetterAuthWebhookPayload.model_validate(json.loads(raw_body.decode("utf-8")))
         user_obj = parsed.user
@@ -408,13 +561,23 @@ def create_app(
         )
 
     @app.post("/api/auth/register", response_model=AuthResponseModel, status_code=201)
-    def register(payload: RegisterRequest, request: Request) -> AuthResponseModel:
+    def register(
+        payload: RegisterRequest,
+        request: Request,
+        x_guest_token: str | None = Header(default=None),
+    ) -> AuthResponseModel:
+        if cfg.auth_mode == "better_auth":
+            raise HTTPException(
+                status_code=410,
+                detail="Unified Better Auth is active. Sign up via Better Auth and exchange your session at /api/auth/better-auth/exchange.",
+            )
         try:
             user, raw_token = repository.register_user(
                 full_name=payload.fullName,
                 email=payload.email,
                 password=payload.password,
                 device_id=payload.deviceId,
+                guest_token=payload.guestToken or x_guest_token,
             )
         except DuplicateEmailError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -430,6 +593,11 @@ def create_app(
 
     @app.post("/api/auth/login", response_model=AuthResponseModel)
     def login(payload: LoginRequest, request: Request) -> AuthResponseModel:
+        if cfg.auth_mode == "better_auth":
+            raise HTTPException(
+                status_code=410,
+                detail="Unified Better Auth is active. Sign in via Better Auth and exchange your session at /api/auth/better-auth/exchange.",
+            )
         user = repository.authenticate_user(email=payload.email, password=payload.password)
         if user is None:
             raise HTTPException(status_code=401, detail="Invalid email or password.")
@@ -605,6 +773,11 @@ def create_app(
 
     # Mount the multi-tenant MCP ASGI app with per-user URL slug routing.
     app.mount("/", PerUserMcpMiddleware(mcp_starlette_app, repository, slug_signer))
+    app.add_middleware(
+        SecurityGuardMiddleware,
+        settings=cfg,
+        limiter=SlidingWindowRateLimiter(),
+    )
     return app
 
 

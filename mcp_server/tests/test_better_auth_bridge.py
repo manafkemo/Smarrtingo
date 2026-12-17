@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import time
 from pathlib import Path
 
 import httpx
@@ -109,10 +110,14 @@ def test_better_auth_config_and_session_exchange_with_guest_migration(tmp_path: 
         )
         assert bad.status_code == 401
 
-        # Alice signs in with Better Auth -> inherits her guest MCP slug & task!
+        # Alice signs in with Better Auth -> inherits her guest MCP slug & task when proving guestToken!
         ex_alice = tc.post(
             "/api/auth/better-auth/exchange",
-            json={"sessionToken": "ba_sess_alice", "deviceId": "dev-ba-upgrade"},
+            json={
+                "sessionToken": "ba_sess_alice",
+                "deviceId": "dev-ba-upgrade",
+                "guestToken": guest_token,
+            },
         )
         assert ex_alice.status_code == 200
         alice_data = ex_alice.json()
@@ -154,22 +159,159 @@ def test_better_auth_webhook_provisioning_and_signature(tmp_path: Path) -> None:
             }
         ).encode("utf-8")
 
-        # Invalid signature rejected
-        bad = tc.post(
+        # Missing timestamp rejected
+        bad_ts = tc.post(
             "/api/webhooks/better-auth",
             content=payload,
             headers={"Content-Type": "application/json", "X-Smarttingo-Signature": "sha256=deadbeef"},
         )
+        assert bad_ts.status_code == 401
+
+        ts = str(int(time.time()))
+        signed_bytes = f"{ts}.".encode("utf-8") + payload
+        sig = hmac.new(b"test_wh_secret_123", signed_bytes, hashlib.sha256).hexdigest()
+
+        # Invalid signature rejected
+        bad = tc.post(
+            "/api/webhooks/better-auth",
+            content=payload,
+            headers={
+                "Content-Type": "application/json",
+                "X-Smarttingo-Timestamp": ts,
+                "X-Smarttingo-Signature": "sha256=deadbeef",
+            },
+        )
         assert bad.status_code == 401
 
-        sig = hmac.new(b"test_wh_secret_123", payload, hashlib.sha256).hexdigest()
         ok = tc.post(
             "/api/webhooks/better-auth",
             content=payload,
-            headers={"Content-Type": "application/json", "X-Smarttingo-Signature": f"sha256={sig}"},
+            headers={
+                "Content-Type": "application/json",
+                "X-Smarttingo-Timestamp": ts,
+                "X-Smarttingo-Signature": f"sha256={sig}",
+            },
         )
         assert ok.status_code == 200
         body = ok.json()
         assert body["ok"] is True
         assert body["userId"] == "ba_webhook_user_1"
         assert "/u/smt_u_" in body["mcpUrl"]
+
+        # Exact replay of the same signed webhook MUST be rejected with 401
+        replay = tc.post(
+            "/api/webhooks/better-auth",
+            content=payload,
+            headers={
+                "Content-Type": "application/json",
+                "X-Smarttingo-Timestamp": ts,
+                "X-Smarttingo-Signature": f"sha256={sig}",
+            },
+        )
+        assert replay.status_code == 401
+
+        # Stale timestamp outside replay window (>300s) MUST be rejected
+        stale_ts = str(int(time.time()) - 600)
+        stale_sig = hmac.new(
+            b"test_wh_secret_123", f"{stale_ts}.".encode("utf-8") + payload, hashlib.sha256
+        ).hexdigest()
+        stale = tc.post(
+            "/api/webhooks/better-auth",
+            content=payload,
+            headers={
+                "Content-Type": "application/json",
+                "X-Smarttingo-Timestamp": stale_ts,
+                "X-Smarttingo-Signature": f"sha256={stale_sig}",
+            },
+        )
+        assert stale.status_code == 401
+
+
+def test_multi_device_better_auth_shared_workspace_and_legacy_disabled(tmp_path: Path) -> None:
+    with _build_client(tmp_path) as tc:
+        # Legacy local endpoints must be disabled in unified Better Auth mode
+        assert (
+            tc.post(
+                "/api/auth/register",
+                json={"fullName": "A", "email": "a@example.com", "password": "password123"},
+            ).status_code
+            == 410
+        )
+        assert (
+            tc.post(
+                "/api/auth/login",
+                json={"email": "a@example.com", "password": "password123"},
+            ).status_code
+            == 410
+        )
+
+        # Device 1 (Web) signs up & exchanges Better Auth session
+        web_auth = tc.post(
+            "/api/auth/better-auth/exchange",
+            json={"sessionToken": "ba_sess_alice", "deviceId": "web_dev_1"},
+        ).json()
+        web_tok = web_auth["mcp"]["token"]
+
+        # Web adds a task to synced snapshot
+        snap = tc.get("/api/sync/snapshot", headers={"Authorization": f"Bearer {web_tok}"}).json()
+        snap["tasks"].append(
+            {
+                "id": "t_web_to_desktop",
+                "title": "Created on Web for Desktop",
+                "description": "",
+                "priority": 3,
+                "category": snap["taskCategories"][0],
+                "isCompleted": False,
+                "date": "2026-12-17T10:00:00Z",
+                "createdAt": "2026-12-17T10:00:00Z",
+                "mediaPaths": [],
+                "subtasks": [],
+                "isPinned": True,
+            }
+        )
+        assert (
+            tc.put(
+                "/api/sync/snapshot",
+                headers={"Authorization": f"Bearer {web_tok}"},
+                json=snap,
+            ).status_code
+            == 200
+        )
+
+        # Device 2 (Desktop) signs in with same Better Auth account
+        desktop_auth = tc.post(
+            "/api/auth/better-auth/exchange",
+            json={"sessionToken": "ba_sess_alice", "deviceId": "desktop_dev_2"},
+        ).json()
+        desktop_tok = desktop_auth["mcp"]["token"]
+
+        assert desktop_auth["user"]["id"] == web_auth["user"]["id"]
+        assert desktop_auth["user"]["mcpSlug"] == web_auth["user"]["mcpSlug"]
+
+        # Desktop loads exact same synced task list
+        desk_snap = tc.get(
+            "/api/sync/snapshot", headers={"Authorization": f"Bearer {desktop_tok}"}
+        ).json()
+        assert any(t["title"] == "Created on Web for Desktop" for t in desk_snap["tasks"])
+
+        # Web token MUST STILL work concurrently while Desktop is signed in
+        assert (
+            tc.get("/api/sync/snapshot", headers={"Authorization": f"Bearer {web_tok}"}).status_code
+            == 200
+        )
+
+        # Rotating credentials invalidates ALL previous device tokens
+        rot = tc.post(
+            "/api/users/me/mcp/rotate",
+            headers={"Authorization": f"Bearer {desktop_tok}"},
+            json={"rotateSlug": True, "rotateToken": True},
+        )
+        assert rot.status_code == 200
+        assert (
+            tc.get("/api/sync/snapshot", headers={"Authorization": f"Bearer {web_tok}"}).status_code
+            == 401
+        )
+        assert (
+            tc.get("/api/sync/snapshot", headers={"Authorization": f"Bearer {desktop_tok}"}).status_code
+            == 401
+        )

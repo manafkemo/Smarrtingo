@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 def utc_now_iso() -> str:
@@ -11,12 +11,12 @@ def utc_now_iso() -> str:
 
 
 class TaskCategoryModel(BaseModel):
-    id: str
-    name: str
-    iconCodePoint: int
-    iconFontFamily: str | None = "MaterialIcons"
-    iconFontPackage: str | None = None
-    colorValue: int
+    id: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=120)
+    iconCodePoint: int = Field(ge=0, le=0x10FFFF)
+    iconFontFamily: str | None = Field(default="MaterialIcons", max_length=120)
+    iconFontPackage: str | None = Field(default=None, max_length=120)
+    colorValue: int = Field(ge=0, le=0xFFFFFFFF)
 
 
 DEFAULT_TASK_CATEGORIES: list[TaskCategoryModel] = [
@@ -41,69 +41,69 @@ TODAY_CATEGORY = TaskCategoryModel(
 
 
 class SubTaskModel(BaseModel):
-    id: str
-    title: str
+    id: str = Field(min_length=1, max_length=128)
+    title: str = Field(min_length=1, max_length=300)
     isCompleted: bool = False
 
 
 class RepeatConfigModel(BaseModel):
-    frequency: int = 0  # 0=daily, 1=weekly, 2=monthly, 3=yearly
-    repeatOn: list[int] = Field(default_factory=list)
-    repeatMonths: list[int] = Field(default_factory=list)
-    interval: int = 1
-    endDate: str | None = None
-    occurrences: int | None = None
+    frequency: int = Field(default=0, ge=0, le=3)  # 0=daily, 1=weekly, 2=monthly, 3=yearly
+    repeatOn: list[int] = Field(default_factory=list, max_length=7)
+    repeatMonths: list[int] = Field(default_factory=list, max_length=12)
+    interval: int = Field(default=1, ge=1, le=365)
+    endDate: str | None = Field(default=None, max_length=64)
+    occurrences: int | None = Field(default=None, ge=1, le=10_000)
 
 
 class TaskModel(BaseModel):
-    id: str
-    title: str
-    description: str = ""
-    priority: int = 0  # 0=none, 1=low, 2=medium, 3=high
+    id: str = Field(min_length=1, max_length=128)
+    title: str = Field(min_length=1, max_length=300)
+    description: str = Field(default="", max_length=10_000)
+    priority: int = Field(default=0, ge=0, le=3)  # 0=none, 1=low, 2=medium, 3=high
     category: TaskCategoryModel = Field(default_factory=lambda: TODAY_CATEGORY)
     isCompleted: bool = False
-    date: str
-    createdAt: str = Field(default_factory=utc_now_iso)
-    endTime: str | None = None
-    completedAt: str | None = None
-    mediaPaths: list[str] = Field(default_factory=list)
-    subtasks: list[SubTaskModel] = Field(default_factory=list)
+    date: str = Field(min_length=1, max_length=64)
+    createdAt: str = Field(default_factory=utc_now_iso, max_length=64)
+    endTime: str | None = Field(default=None, max_length=64)
+    completedAt: str | None = Field(default=None, max_length=64)
+    mediaPaths: list[str] = Field(default_factory=list, max_length=20)
+    subtasks: list[SubTaskModel] = Field(default_factory=list, max_length=100)
     repeatConfig: RepeatConfigModel | None = None
     isPinned: bool = False
 
 
 class HabitModel(BaseModel):
-    id: str
-    name: str
-    category: str | None = None
-    dailyTarget: int = 1
-    frequency: int = 0  # 0=daily, 1=weekly
-    selectedDays: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5, 6, 7])
-    colorValue: int = 0xFF0F5257
-    iconCodePoint: int = 0xE5CA
-    createdAt: str = Field(default_factory=utc_now_iso)
+    id: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=200)
+    category: str | None = Field(default=None, max_length=120)
+    dailyTarget: int = Field(default=1, ge=1, le=1000)
+    frequency: int = Field(default=0, ge=0, le=1)  # 0=daily, 1=weekly
+    selectedDays: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5, 6, 7], max_length=7)
+    colorValue: int = Field(default=0xFF0F5257, ge=0, le=0xFFFFFFFF)
+    iconCodePoint: int = Field(default=0xE5CA, ge=0, le=0x10FFFF)
+    createdAt: str = Field(default_factory=utc_now_iso, max_length=64)
 
 
 class HabitCompletionModel(BaseModel):
-    habitId: str
-    date: str
-    currentValue: int = 1
-    status: int = 0  # 0=completed, 1=skipped
+    habitId: str = Field(min_length=1, max_length=128)
+    date: str = Field(min_length=1, max_length=64)
+    currentValue: int = Field(default=1, ge=0, le=10_000)
+    status: int = Field(default=0, ge=0, le=2)  # 0=completed, 1=skipped
 
 
 class HabitCategoryModel(BaseModel):
-    id: str
-    name: str
-    iconCodePoint: int = 0xE148
+    id: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=120)
+    iconCodePoint: int = Field(default=0xE148, ge=0, le=0x10FFFF)
 
 
 class UserSnapshotModel(BaseModel):
-    tasks: list[TaskModel] = Field(default_factory=list)
-    taskCategories: list[TaskCategoryModel] = Field(default_factory=list)
-    habits: list[HabitModel] = Field(default_factory=list)
-    habitCategories: list[HabitCategoryModel] = Field(default_factory=list)
-    habitCompletions: list[HabitCompletionModel] = Field(default_factory=list)
-    updatedAt: str = Field(default_factory=utc_now_iso)
+    tasks: list[TaskModel] = Field(default_factory=list, max_length=2000)
+    taskCategories: list[TaskCategoryModel] = Field(default_factory=list, max_length=100)
+    habits: list[HabitModel] = Field(default_factory=list, max_length=200)
+    habitCategories: list[HabitCategoryModel] = Field(default_factory=list, max_length=50)
+    habitCompletions: list[HabitCompletionModel] = Field(default_factory=list, max_length=20_000)
+    updatedAt: str = Field(default_factory=utc_now_iso, max_length=64)
 
 
 class UserProfileModel(BaseModel):
@@ -134,24 +134,33 @@ class AuthResponseModel(BaseModel):
 
 class RegisterRequest(BaseModel):
     fullName: str = Field(min_length=1, max_length=120)
-    email: str = Field(min_length=3, max_length=254)
-    password: str = Field(min_length=6, max_length=256)
-    deviceId: str | None = None
+    email: str = Field(min_length=5, max_length=254)
+    password: str = Field(min_length=8, max_length=256)
+    deviceId: str | None = Field(default=None, max_length=128)
+    guestToken: str | None = Field(default=None, max_length=256)
+
+    @field_validator("email")
+    @classmethod
+    def _validate_email(cls, v: str) -> str:
+        cleaned = v.strip().lower()
+        if "@" not in cleaned or "." not in cleaned.split("@", 1)[-1]:
+            raise ValueError("Invalid email address.")
+        return cleaned
 
 
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=256)
 
 
 class GuestProvisionRequest(BaseModel):
     deviceId: str = Field(min_length=3, max_length=128)
-    fullName: str = "Smarttingo User"
+    fullName: str = Field(default="Smarttingo User", min_length=1, max_length=120)
 
 
 class UpdateProfileRequest(BaseModel):
-    fullName: str | None = None
-    email: str | None = None
+    fullName: str | None = Field(default=None, min_length=1, max_length=120)
+    email: str | None = Field(default=None, min_length=5, max_length=254)
 
 
 class RotateMcpRequest(BaseModel):
@@ -160,12 +169,13 @@ class RotateMcpRequest(BaseModel):
 
 
 class BetterAuthExchangeRequest(BaseModel):
-    sessionToken: str | None = None
-    deviceId: str | None = None
+    sessionToken: str | None = Field(default=None, max_length=4096)
+    deviceId: str | None = Field(default=None, max_length=128)
+    guestToken: str | None = Field(default=None, max_length=256)
 
 
 class BetterAuthWebhookPayload(BaseModel):
-    event: str  # "user.created" | "user.updated" | "user.deleted"
+    event: str = Field(min_length=1, max_length=64)
     user: dict[str, Any]
 
 

@@ -1,35 +1,30 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowUpRight, Check, Copy, X } from 'lucide-react';
-import { AppShowcaseSection } from './components/AppShowcaseSection';
-import { HeroInteractive } from './components/HeroInteractive';
-import { McpEcosystemSection } from './components/McpEcosystemSection';
+import { Check, Copy, Laptop, Monitor, RefreshCw, Smartphone, Terminal } from 'lucide-react';
 import { Navbar } from './components/Navbar';
-import { COMPARE_ROWS, DOWNLOAD_TARGETS } from './data/landingData';
-
-interface DownloadTarget {
-  id: string;
-  name: string;
-  detail: string;
-  command: string;
-}
+import { HeroInteractive } from './components/HeroInteractive';
+import { SplitSystemShowcase } from './components/SplitSystemShowcase';
+import { McpEcosystemSection } from './components/McpEcosystemSection';
+import { SmarttingoMascot } from './components/SmarttingoMascot';
+import {
+  ARCHITECTURE_BADGES,
+  COMPARE_ROWS,
+  DOWNLOAD_TARGETS,
+  ILLUSTRATED_PILLARS,
+  SPLIT_CONTROL_TABS,
+  SPLIT_WORKFLOW_TABS,
+} from './data/landingData';
 
 export const App: React.FC = () => {
-  const [darkMode, setDarkMode] = useState(false);
-  const [selectedDownload, setSelectedDownload] = useState<DownloadTarget | null>(null);
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [selectedPlatformId, setSelectedPlatformId] = useState<string>(DOWNLOAD_TARGETS[0].id);
   const [copiedCmd, setCopiedCmd] = useState(false);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', darkMode ? 'dark' : 'light');
-  }, [darkMode]);
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
 
-  useEffect(() => {
-    if (!selectedDownload) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectedDownload(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedDownload]);
+  const selectedDownload =
+    DOWNLOAD_TARGETS.find((d) => d.id === selectedPlatformId) ?? DOWNLOAD_TARGETS[0];
 
   const handleCopyCommand = async (cmd: string) => {
     try {
@@ -41,149 +36,310 @@ export const App: React.FC = () => {
     }
   };
 
+  const platformIcon = (id: string) => {
+    if (id === 'windows') return <Monitor size={15} />;
+    if (id === 'macos') return <Laptop size={15} />;
+    if (id === 'linux') return <Terminal size={15} />;
+    return <Smartphone size={15} />;
+  };
+
   return (
     <div>
-      <Navbar darkMode={darkMode} onToggleTheme={() => setDarkMode((d) => !d)} />
+      <Navbar
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+      />
 
       <main>
-        <HeroInteractive onDownloadClick={() => setSelectedDownload(DOWNLOAD_TARGETS[0])} />
+        <HeroInteractive />
 
-        <AppShowcaseSection />
+        {/* Architectural Credibility Bar (Clean Factual Equivalent of Todoist Laurel Bar) */}
+        <section className="laurel-strip" aria-label="Core architecture guarantees">
+          <div className="container">
+            <div className="laurel-grid">
+              {ARCHITECTURE_BADGES.map((badge) => (
+                <div key={badge.title} className="laurel-item">
+                  <strong>{badge.title}</strong>
+                  <span>{badge.sub}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
 
+        {/* Todoist Signature Narrative Pivot + Landscape Illustration Horizon */}
+        <section className="horizon-pivot">
+          <div className="container">
+            <div className="horizon-copy">
+              <h2>
+                You don’t need to rent another <em className="serif-italic">$15/mo</em> cloud trap
+              </h2>
+              <p>
+                Keep tasks on your own hardware in Rust and Flutter — while external AI agents talk
+                to them whenever you invite them.
+              </p>
+            </div>
+          </div>
+
+          <div className="horizon-art-wrap">
+            <div className="horizon-characters">
+              <img src="/assets/to_do_list.png" alt="Smarttingo task checklist character" className="horizon-char-img" />
+              <div className="horizon-mascot-medallion">
+                <SmarttingoMascot size={62} color="var(--accent)" />
+              </div>
+              <img src="/assets/pomodoro_timer.png" alt="Smarttingo deep focus hourglass character" className="horizon-char-img" />
+            </div>
+            <svg viewBox="0 0 1440 96" className="horizon-wave" preserveAspectRatio="none" aria-hidden="true">
+              <path
+                d="M0,48 C280,88 520,10 820,46 C1080,78 1280,26 1440,52 L1440,96 L0,96 Z"
+                fill="var(--bg-warm)"
+              />
+            </svg>
+          </div>
+
+          <div className="horizon-foot-band">
+            <div className="container">
+              <p className="horizon-kicker">Someone has to hold your focus — make it your own disk.</p>
+            </div>
+          </div>
+        </section>
+
+        {/* Todoist Split Section #1: Zoomed Retina Callout Widgets + Illustrations */}
+        <SplitSystemShowcase
+          id="execution"
+          headingLead="One calm system for tasks, habits, and"
+          headingAccent="deep focus"
+          tabs={SPLIT_WORKFLOW_TABS}
+          frameTone="warm"
+        />
+
+        {/* Upgrade #5 + Todoist Ecosystem Bento: Wire your AI stack in, and through, Smarttingo */}
         <McpEcosystemSection />
 
-        <section id="download" className="downloads-section">
+        {/* Todoist Split Section #2 (Zig-Zag Reversed) */}
+        <SplitSystemShowcase
+          id="control"
+          headingLead="From noisy backlogs to clear priorities"
+          headingAccent="across devices"
+          tabs={SPLIT_CONTROL_TABS}
+          reversed
+          frameTone="mint"
+        />
+
+        {/* Upgrade #4: Laptop (Tauri) + Smartphone (Flutter) Device Pair Section */}
+        <section className="devices-section">
           <div className="container">
-            <div className="compare-block">
-              <div className="downloads-header">
-                <div>
-                  <h2>Compared with existing planners.</h2>
-                  <p>Evidence-backed differences against TickTick, Todoist, and Things 3.</p>
+            <div className="section-intro-center" style={{ marginBottom: 42 }}>
+              <h2>
+                Built for desktop speed. <em className="serif-italic">Paired for mobile calm.</em>
+              </h2>
+              <p>
+                Native Rust + Tauri v2 on Windows, macOS, and Linux paired automatically every 15
+                seconds with Flutter on Android, iOS, and Web.
+              </p>
+            </div>
+
+            <div className="device-pair-stage">
+              <div className="device-card laptop-card">
+                <div className="device-label-row">
+                  <span className="mono">DESKTOP · RUST + TAURI v2</span>
+                  <span>Windows · macOS · Linux</span>
+                </div>
+                <div className="laptop-bezel">
+                  <img
+                    src="/assets/app/desktop-tasks.png"
+                    alt="Smarttingo Desktop Tauri application"
+                  />
                 </div>
               </div>
 
-              <div className="compare-wrap">
-                <table className="compare-table">
-                  <thead>
-                    <tr>
-                      <th>Capability</th>
-                      <th className="compare-you">Smarttingo</th>
-                      <th>TickTick</th>
-                      <th>Todoist</th>
-                      <th>Things 3</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {COMPARE_ROWS.map((row) => (
-                      <tr key={row.capability}>
-                        <td>{row.capability}</td>
-                        <td className="compare-you">{row.smarttingo}</td>
-                        <td>{row.ticktick}</td>
-                        <td>{row.todoist}</td>
-                        <td>{row.things3}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="sync-beam-pill" aria-hidden="true">
+                <RefreshCw size={14} />
+                <span className="mono">15s Local Sync</span>
               </div>
-            </div>
 
-            <div className="downloads-header" style={{ marginTop: 96 }}>
-              <div>
-                <h2>Download Smarttingo.</h2>
-                <p>Runs locally on desktop and mobile. Connect your MCP server anytime.</p>
-              </div>
-              <a href="#mcp" className="mono" style={{ fontSize: 13 }}>
-                /u/&#123;slug&#125;/mcp setup
-              </a>
-            </div>
-
-            <div className="download-list">
-              {DOWNLOAD_TARGETS.map((target) => (
-                <button
-                  key={target.id}
-                  type="button"
-                  className="download-row"
-                  onClick={() => {
-                    setCopiedCmd(false);
-                    setSelectedDownload(target);
-                  }}
-                >
-                  <div>
-                    <div className="download-name">{target.name}</div>
-                    <div className="download-meta">{target.detail}</div>
+              <div className="device-card phone-card">
+                <div className="device-label-row">
+                  <span className="mono">MOBILE · FLUTTER</span>
+                  <span>iOS · Android · Web</span>
+                </div>
+                <div className="phone-bezel">
+                  <div className="phone-notch" />
+                  <div className="phone-screen">
+                    <div className="phone-header">
+                      <SmarttingoMascot size={22} fixed color="#0F5257" />
+                      <strong>Habit Streaks</strong>
+                    </div>
+                    <img
+                      src="/assets/app/desktop-habits.png"
+                      alt="Smarttingo Mobile Flutter habits streak tracker"
+                    />
                   </div>
-                  <ArrowUpRight size={17} color="var(--text-muted)" />
-                </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Upgrade #2: Custom Character Illustrations Gallery */}
+        <section className="illustrations-section">
+          <div className="container">
+            <div className="section-intro-center" style={{ marginBottom: 36 }}>
+              <h2>Every mode you need, crafted together</h2>
+              <p>Zero paid feature gates — tasks, matrix, habits, timer, and calendar ship built-in.</p>
+            </div>
+
+            <div className="illustrations-grid">
+              {ILLUSTRATED_PILLARS.map((item) => (
+                <div key={item.title} className="illo-card" style={{ background: item.tone }}>
+                  <img src={item.image} alt={item.title} />
+                  <h4>{item.title}</h4>
+                  <p>{item.caption}</p>
+                </div>
               ))}
             </div>
+          </div>
+        </section>
 
-            <footer className="footer">
-              <span>Smarttingo — Local Rust tasks &amp; isolated MCP.</span>
-              <div className="footer-links">
-                <a href="#top">Top</a>
-                <a href="#screens">Screens</a>
-                <a href="#mcp">MCP</a>
-                <a href="#download">Download</a>
+        {/* Honest Capability Comparison Table */}
+        <section id="compare" className="compare-section">
+          <div className="container">
+            <div className="section-intro-center" style={{ marginBottom: 32 }}>
+              <h2>How Smarttingo compares</h2>
+              <p>Owned locally with native Rust + Flutter and isolated per-user MCP included.</p>
+            </div>
+
+            <div className="compare-wrap">
+              <table className="compare-table">
+                <thead>
+                  <tr>
+                    <th>Capability</th>
+                    <th className="col-smart">Smarttingo</th>
+                    <th>Todoist</th>
+                    <th>TickTick</th>
+                    <th>Things 3</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {COMPARE_ROWS.map((row) => (
+                    <tr key={row.capability}>
+                      <td style={{ fontWeight: 600, color: 'var(--text-strong)' }}>{row.capability}</td>
+                      <td className="col-smart">{row.smarttingo}</td>
+                      <td>{row.todoist}</td>
+                      <td>{row.ticktick}</td>
+                      <td>{row.things3}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        {/* Todoist-Inspired Warm Closing Conversion Section + Structured Multi-Column Footer */}
+        <section id="download" className="closing-section">
+          <div className="container">
+            <div className="closing-hero-center">
+              <img
+                src="/assets/to_do_list.png"
+                alt="Smarttingo checklist mascot"
+                className="closing-top-illo"
+              />
+              <h2>
+                Let’s build the task system you’ve been{' '}
+                <em className="serif-italic">looking for</em>
+              </h2>
+              <p>
+                Pick your target platform below to build or run Smarttingo locally — then link your
+                AI agents over your private MCP URL.
+              </p>
+            </div>
+
+            <div className="closing-selector-card">
+              <div className="os-tab-grid" role="tablist" aria-label="Target platforms">
+                {DOWNLOAD_TARGETS.map((target) => {
+                  const active = target.id === selectedDownload.id;
+                  return (
+                    <button
+                      key={target.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setSelectedPlatformId(target.id);
+                        setCopiedCmd(false);
+                      }}
+                      className={`os-pill-btn ${active ? 'active' : ''}`}
+                    >
+                      {platformIcon(target.id)}
+                      <span>{target.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="closing-cmd-row">
+                <div>
+                  <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-strong)' }}>
+                    {selectedDownload.detail}
+                  </div>
+                  <code className="mono closing-cmd-code">{selectedDownload.command}</code>
+                </div>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => void handleCopyCommand(selectedDownload.command)}
+                >
+                  {copiedCmd ? <Check size={15} /> : <Copy size={15} />}
+                  <span>{copiedCmd ? 'Copied!' : 'Copy Build Command'}</span>
+                </button>
+              </div>
+            </div>
+
+            <footer className="multi-footer">
+              <div className="footer-brand-col">
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                  <SmarttingoMascot size={36} fixed color="var(--accent)" />
+                  <strong style={{ fontSize: 18, color: 'var(--text-strong)' }}>Smarttingo</strong>
+                </div>
+                <p>
+                  Local-first tasks, habits, Eisenhower matrix, and rotary Pomodoro timer — built for
+                  makers who want every external AI agent without subscription bloat.
+                </p>
+              </div>
+
+              <div className="footer-col">
+                <h5>Product</h5>
+                <a href="#top">Interactive Playground</a>
+                <a href="#execution">Workflow &amp; Dial</a>
+                <a href="#control">Priority Matrix</a>
+                <a href="#compare">Compare Apps</a>
+              </div>
+
+              <div className="footer-col">
+                <h5>Developers &amp; MCP</h5>
+                <a href="#mcp">MCP Hub</a>
+                <a href="#mcp">Claude Desktop JSON</a>
+                <a href="#mcp">Cursor / IDE Setup</a>
+                <a href="#mcp">Agent Prompt Template</a>
+              </div>
+
+              <div className="footer-col">
+                <h5>Platforms</h5>
+                <a href="#download">Windows (.exe)</a>
+                <a href="#download">macOS (.dmg)</a>
+                <a href="#download">Linux (AppImage / .deb)</a>
+                <a href="#download">Flutter Mobile + Web</a>
               </div>
             </footer>
+
+            <div className="footer-bottom">
+              <span>© {new Date().getFullYear()} Smarttingo. Local Rust + Flutter + MCP.</span>
+              <span>Built without in-app AI bloat.</span>
+            </div>
           </div>
         </section>
       </main>
-
-      {selectedDownload && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setSelectedDownload(null)}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="download-title"
-        >
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: 10,
-              }}
-            >
-              <h3 id="download-title" style={{ fontSize: 17 }}>
-                Smarttingo for {selectedDownload.name}
-              </h3>
-              <button
-                type="button"
-                className="theme-btn"
-                onClick={() => setSelectedDownload(null)}
-                aria-label="Close dialog"
-              >
-                <X size={15} />
-              </button>
-            </div>
-
-            <p style={{ margin: '0 0 16px', fontSize: 13.5, color: 'var(--text-muted)' }}>
-              {selectedDownload.detail}
-            </p>
-
-            <div className="code-card">
-              <div className="code-tabs">
-                <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  Terminal
-                </span>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => void handleCopyCommand(selectedDownload.command)}
-                >
-                  {copiedCmd ? <Check size={13} /> : <Copy size={13} />}
-                  <span>{copiedCmd ? 'Copied' : 'Copy'}</span>
-                </button>
-              </div>
-              <pre className="code-pre">{selectedDownload.command}</pre>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

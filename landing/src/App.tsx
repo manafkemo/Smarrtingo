@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Download, Laptop, Monitor, RefreshCw, Smartphone, TabletSmartphone, Terminal } from 'lucide-react';
+import { Check, Copy, Download, RefreshCw } from 'lucide-react';
+import Android from '@thesvg/react/android';
+import AppStore from '@thesvg/react/app-store';
+import Apple from '@thesvg/react/apple';
+import Linux from '@thesvg/react/linux';
+import Windows11 from '@thesvg/react/windows11';
 import { Navbar } from './components/Navbar';
 import { HeroInteractive } from './components/HeroInteractive';
 import { SplitSystemShowcase } from './components/SplitSystemShowcase';
@@ -37,11 +42,13 @@ export const App: React.FC = () => {
   };
 
   const platformIcon = (id: string) => {
-    if (id === 'windows') return <Monitor size={16} />;
-    if (id === 'mac') return <Laptop size={16} />;
-    if (id === 'linux') return <Terminal size={16} />;
-    if (id === 'iphone') return <Smartphone size={16} />;
-    return <TabletSmartphone size={16} />;
+    if (id === 'windows') return <Windows11 width={16} height={16} aria-hidden="true" />;
+    if (id === 'mac') return <Apple variant="mono" width={16} height={16} aria-hidden="true" />;
+    if (id === 'linux') return <Linux width={16} height={18} aria-hidden="true" />;
+    if (id === 'iphone') {
+      return <AppStore width={16} height={16} style={{ borderRadius: 4 }} aria-hidden="true" />;
+    }
+    return <Android width={18} height={16} aria-hidden="true" />;
   };
 
   return (

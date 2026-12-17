@@ -13,7 +13,7 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
-import { api } from '../api';
+import { useSmarttingoApi } from '../platform';
 import {
   AppState,
   HABIT_PALETTE_COLORS,
@@ -42,6 +42,7 @@ export const HabitsView: React.FC<Props> = ({
   onSyncAfterChange,
   onShowToast,
 }) => {
+  const api = useSmarttingoApi();
   const [isGridView, setIsGridView] = useState(true);
   const [todayOnly, setTodayOnly] = useState(false);
   const [selectedCat, setSelectedCat] = useState<string | null>(null);
@@ -118,14 +119,20 @@ export const HabitsView: React.FC<Props> = ({
     onStateChange(next);
     onSyncAfterChange();
 
-    if (prevVal >= habit.dailyTarget) {
-      onShowToast(`Reset today's progress for "${habit.name}"`, () => {
-        void api.setHabitCompletionValue(habit.id, prevVal).then((restored) => {
-          onStateChange(restored);
-          onSyncAfterChange();
-        });
+    const nextVal = prevVal >= habit.dailyTarget ? 0 : prevVal + 1;
+    const label =
+      prevVal >= habit.dailyTarget
+        ? `Reset today's progress for "${habit.name}"`
+        : nextVal >= habit.dailyTarget
+          ? `Completed "${habit.name}" today!`
+          : `Logged ${nextVal}/${habit.dailyTarget} for "${habit.name}"`;
+
+    onShowToast(label, () => {
+      void api.setHabitCompletionValue(habit.id, prevVal).then((restored) => {
+        onStateChange(restored);
+        onSyncAfterChange();
       });
-    }
+    });
   };
 
   const openCreateModal = (habitToEdit?: Habit) => {
@@ -940,7 +947,12 @@ export const HabitsView: React.FC<Props> = ({
                     <div className="card" style={{ padding: 12, textAlign: 'center' }}>
                       <TrendingUp size={18} color={hex} />
                       <div style={{ fontSize: 18, fontWeight: 800 }}>
-                        {Math.round(m.monthlyRate)}%
+                        {Math.round(
+                          m.monthlyRate > 0 && m.monthlyRate <= 1
+                            ? m.monthlyRate * 100
+                            : m.monthlyRate,
+                        )}
+                        %
                       </div>
                       <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                         This Month ({m.totalCompletedDays} total)

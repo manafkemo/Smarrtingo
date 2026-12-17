@@ -851,15 +851,26 @@ pub async fn mcp_exchange_better_auth(
 }
 
 #[tauri::command]
-pub fn mcp_logout(storage: State<'_, AppStorage>) -> Result<AppState, String> {
+pub async fn mcp_logout(storage: State<'_, AppStorage>) -> Result<AppState, String> {
+    let mcp_cfg = {
+        let guard = storage
+            .state
+            .lock()
+            .map_err(|_| "State lock poisoned".to_string())?;
+        guard.mcp.clone()
+    };
+    let _ = mcp_client::logout_better_auth(&mcp_cfg).await;
+
     let mut guard = storage
         .state
         .lock()
         .map_err(|_| "State lock poisoned".to_string())?;
     let base_url = guard.mcp.base_url.clone();
+    let better_auth_url = guard.mcp.better_auth_url.clone();
     let banner_dismissed = guard.mcp.banner_dismissed;
     guard.mcp = crate::models::McpConfigState {
         base_url,
+        better_auth_url,
         banner_dismissed,
         ..Default::default()
     };

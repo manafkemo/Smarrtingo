@@ -1,11 +1,22 @@
 import {
+  DEFAULT_WORKER_URL,
+  applyMcpAuthDto,
+  deleteBetterAuthAndMcpUser,
+  fetchJson,
+  normalizeServerBase,
+  signInWithBetterAuth,
+  signOutBetterAuth,
+  signUpWithBetterAuth,
+  type ServerAuthResponse,
+  type ServerSnapshotResponse,
+} from '@smarttingo/app/utils/betterAuthClient';
+import { computeAnalytics } from '@smarttingo/app/utils/analytics';
+import { getDayOccurrences } from '@smarttingo/app/utils/recurrence';
+import {
   AiAssistantResponse,
   AppState,
-  CalendarOccurrence,
   EmergencyActionResult,
   Habit,
-  HabitMetrics,
-  ProductivityAnalytics,
   Task,
   TaskCategory,
   localYmd,
@@ -130,21 +141,22 @@ function seedInitialState(): AppState {
       { id: 'fs_1', taskType: 'Deep Work', durationMinutes: 25, xpEarned: 250, completedAt: nowIso },
     ],
     mcp: {
-      baseUrl: 'http://127.0.0.1:8765',
-      deviceId: `web_preview_${Math.random().toString(36).slice(2, 10)}`,
+      baseUrl: DEFAULT_WORKER_URL,
+      deviceId: `desktop_web_${Math.random().toString(36).slice(2, 10)}`,
       userId: null,
       fullName: 'Guest User',
       email: null,
       isGuest: true,
-      mcpSlug: 'preview-user',
-      mcpUrl: 'http://127.0.0.1:8765/u/preview-user/mcp',
-      bearerMcpUrl: 'http://127.0.0.1:8765/mcp',
+      mcpSlug: null,
+      mcpUrl: `${DEFAULT_WORKER_URL}/u/<your_mcp_slug>/mcp`,
+      bearerMcpUrl: `${DEFAULT_WORKER_URL}/mcp`,
       token: null,
-      tokenPrefix: null,
+      tokenPrefix: 'smt_tok_',
       isConnected: false,
       bannerDismissed: false,
-      authMode: 'hybrid',
-      betterAuthUrl: null,
+      authMode: 'better_auth',
+      betterAuthUrl: DEFAULT_WORKER_URL,
+      betterAuthSessionToken: null,
       lastSyncAt: null,
       lastError: null,
     },
@@ -171,61 +183,6 @@ function saveState(state: AppState): AppState {
     // Ignore storage quota errors
   }
   return state;
-}
-
-function computeAnalytics(state: AppState): ProductivityAnalytics {
-  const today = localYmd(new Date());
-  const totalTasks = state.tasks.length;
-  const completedTasks = state.tasks.filter((t) => t.isCompleted).length;
-  const pendingTasks = totalTasks - completedTasks;
-  const overdueTasks = state.tasks.filter(
-    (t) => !t.isCompleted && t.date.slice(0, 10) < today,
-  ).length;
-  const completionPercentage =
-    totalTasks === 0 ? 0 : Math.round((completedTasks / totalTasks) * 100);
-
-  const habitMetrics: Record<string, HabitMetrics> = {};
-  let habitsCompletedToday = 0;
-  for (const h of state.habits) {
-    const comp = state.habitCompletions.find(
-      (c) => c.habitId === h.id && c.date.slice(0, 10) === today,
-    );
-    const val = comp?.currentValue ?? 0;
-    const done = val >= h.dailyTarget;
-    if (done) habitsCompletedToday += 1;
-    habitMetrics[h.id] = {
-      habitId: h.id,
-      todayValue: val,
-      completedToday: done,
-      scheduledToday: true,
-      currentStreak: done ? 1 : 0,
-      bestStreak: done ? 1 : 0,
-      totalCompletedDays: state.habitCompletions.filter(
-        (c) => c.habitId === h.id && c.currentValue >= h.dailyTarget,
-      ).length,
-      monthlyRate: done ? 100 : 0,
-    };
-  }
-
-  return {
-    totalTasks,
-    completedTasks,
-    pendingTasks,
-    overdueTasks,
-    completionPercentage,
-    currentTaskStreak: completedTasks > 0 ? 1 : 0,
-    completionRateByPriority: { High: completionPercentage, Medium: completionPercentage },
-    overdueCountByPriority: {},
-    completionRateByCategory: {},
-    last7DaysCompleted: [[today.slice(5), completedTasks]],
-    insights: ['Running in Browser Web Preview (local persistence active).'],
-    totalHabits: state.habits.length,
-    habitsCompletedToday,
-    totalFocusMinutes: state.focusSessions.reduce((a, b) => a + b.durationMinutes, 0),
-    totalFocusSessions: state.focusSessions.length,
-    totalFocusXp: state.focusSessions.reduce((a, b) => a + b.xpEarned, 0),
-    habitMetrics,
-  };
 }
 
 export async function webFallbackInvoke<T>(
@@ -264,6 +221,7 @@ export async function webFallbackInvoke<T>(
         subtasks: string[];
         repeatConfig?: Task['repeatConfig'];
         mediaPaths?: string[];
+        mediaKeys?: string[];
         isPinned: boolean;
       };
       const cat =
@@ -282,6 +240,7 @@ export async function webFallbackInvoke<T>(
         endTime: inp.endTime ?? null,
         completedAt: null,
         mediaPaths: inp.mediaPaths ?? [],
+        mediaKeys: inp.mediaKeys ?? [],
         subtasks: (inp.subtasks ?? []).map((t, idx) => ({
           id: `sub_${Date.now()}_${idx}`,
           title: t,
@@ -424,10 +383,143 @@ export async function webFallbackInvoke<T>(
     }
     case 'get_calendar_day_occurrences': {
       const ymd = String(args.dateYmd ?? today);
-      const list: CalendarOccurrence[] = state.tasks
-        .filter((t) => t.date.slice(0, 10) === ymd)
-        .map((task) => ({ task, occurrenceDate: task.date, isProjectedRepeat: false }));
-      return list as unknown as T;
+      return getDayOccurrences(state.tasks, ymd) as unknown as T;
+    }
+    case 'mcp_connect': {
+      try {
+        const base = normalizeServerBase(String(args.serverUrl ?? state.mcp.baseUrl));
+        state.mcp.baseUrl = base;
+        if (!state.mcp.token) {
+          const dto = await fetchJson<ServerAuthResponse>(`${base}/api/users/guest`, {
+            method: 'POST',
+            body: JSON.stringify({ deviceId: state.mcp.deviceId, fullName: state.mcp.fullName }),
+          });
+          state.mcp = applyMcpAuthDto(state.mcp, dto);
+        }
+      } catch {
+        state.mcp.isConnected = false;
+      }
+      return saveState(state) as unknown as T;
+    }
+    case 'mcp_register': {
+      state.mcp = await signUpWithBetterAuth(
+        state.mcp,
+        String(args.fullName ?? ''),
+        String(args.email ?? ''),
+        String(args.password ?? ''),
+      );
+      if (state.mcp.token) {
+        const base = normalizeServerBase(state.mcp.baseUrl);
+        const pushed = await fetchJson<ServerSnapshotResponse>(`${base}/api/sync/snapshot`, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${state.mcp.token}` },
+          body: JSON.stringify({
+            tasks: state.tasks,
+            taskCategories: state.taskCategories,
+            habits: state.habits,
+            habitCategories: state.habitCategories,
+            habitCompletions: state.habitCompletions,
+            updatedAt: new Date().toISOString(),
+          }),
+        }).catch(() => null);
+        if (pushed) {
+          state.tasks = pushed.tasks;
+          if (pushed.taskCategories.length > 0) state.taskCategories = pushed.taskCategories;
+          state.habits = pushed.habits;
+          state.habitCategories = pushed.habitCategories;
+          state.habitCompletions = pushed.habitCompletions;
+        }
+      }
+      return saveState(state) as unknown as T;
+    }
+    case 'mcp_login': {
+      state.mcp = await signInWithBetterAuth(
+        state.mcp,
+        String(args.email ?? ''),
+        String(args.password ?? ''),
+      );
+      if (state.mcp.token) {
+        const base = normalizeServerBase(state.mcp.baseUrl);
+        const snap = await fetchJson<ServerSnapshotResponse>(`${base}/api/sync/snapshot`, {
+          headers: { Authorization: `Bearer ${state.mcp.token}` },
+        }).catch(() => null);
+        if (snap) {
+          state.tasks = snap.tasks;
+          if (snap.taskCategories.length > 0) state.taskCategories = snap.taskCategories;
+          state.habits = snap.habits;
+          state.habitCategories = snap.habitCategories;
+          state.habitCompletions = snap.habitCompletions;
+        }
+      }
+      return saveState(state) as unknown as T;
+    }
+    case 'mcp_exchange_better_auth': {
+      const base = normalizeServerBase(state.mcp.baseUrl);
+      const tok = String(args.sessionToken ?? '').trim();
+      const dto = await fetchJson<ServerAuthResponse>(`${base}/api/auth/better-auth/exchange`, {
+        method: 'POST',
+        body: JSON.stringify({
+          sessionToken: tok,
+          deviceId: state.mcp.deviceId,
+          guestToken: state.mcp.isGuest ? state.mcp.token : null,
+        }),
+      });
+      state.mcp = applyMcpAuthDto(state.mcp, dto, tok);
+      return saveState(state) as unknown as T;
+    }
+    case 'mcp_logout': {
+      await signOutBetterAuth(state.mcp);
+      state.mcp.userId = null;
+      state.mcp.email = null;
+      state.mcp.isGuest = true;
+      state.mcp.token = null;
+      state.mcp.betterAuthSessionToken = null;
+      state.mcp.isConnected = false;
+      return saveState(state) as unknown as T;
+    }
+    case 'mcp_delete_account': {
+      await deleteBetterAuthAndMcpUser(state.mcp);
+      const fresh = seedInitialState();
+      return saveState(fresh) as unknown as T;
+    }
+    case 'mcp_sync_push': {
+      if (state.mcp.token) {
+        const base = normalizeServerBase(state.mcp.baseUrl);
+        const pushed = await fetchJson<ServerSnapshotResponse>(`${base}/api/sync/snapshot`, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${state.mcp.token}` },
+          body: JSON.stringify({
+            tasks: state.tasks,
+            taskCategories: state.taskCategories,
+            habits: state.habits,
+            habitCategories: state.habitCategories,
+            habitCompletions: state.habitCompletions,
+            updatedAt: new Date().toISOString(),
+          }),
+        });
+        state.tasks = pushed.tasks;
+        if (pushed.taskCategories.length > 0) state.taskCategories = pushed.taskCategories;
+        state.habits = pushed.habits;
+        state.habitCategories = pushed.habitCategories;
+        state.habitCompletions = pushed.habitCompletions;
+        state.mcp.lastSyncAt = new Date().toISOString();
+      }
+      return saveState(state) as unknown as T;
+    }
+    case 'mcp_sync_pull': {
+      if (state.mcp.token) {
+        const base = normalizeServerBase(state.mcp.baseUrl);
+        const snap = await fetchJson<ServerSnapshotResponse>(`${base}/api/sync/snapshot`, {
+          headers: { Authorization: `Bearer ${state.mcp.token}` },
+        });
+        state.tasks = snap.tasks;
+        if (snap.taskCategories.length > 0) state.taskCategories = snap.taskCategories;
+        state.habits = snap.habits;
+        state.habitCategories = snap.habitCategories;
+        state.habitCompletions = snap.habitCompletions;
+        state.mcp.lastSyncAt = new Date().toISOString();
+      }
+      return saveState(state) as unknown as T;
     }
     case 'ai_chat_assistant': {
       const res: AiAssistantResponse = {
@@ -446,7 +538,7 @@ export async function webFallbackInvoke<T>(
       return res as unknown as T;
     }
     case 'mcp_build_prompt':
-      return `Connect to Smarttingo MCP at ${state.mcp.mcpUrl ?? 'http://127.0.0.1:8765/mcp'} and read smarttingo://tasks/today.` as unknown as T;
+      return `Connect to Smarttingo MCP at ${state.mcp.mcpUrl ?? `${state.mcp.baseUrl}/mcp`} and read smarttingo://tasks/today.` as unknown as T;
     default:
       return saveState(state) as unknown as T;
   }

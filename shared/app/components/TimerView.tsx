@@ -18,7 +18,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { api, playAudioAsset } from '../api';
+import { playAudioAsset, useSmarttingoApi } from '../platform';
 import { AppState, Task } from '../types';
 
 type NoisePreset = 'off' | 'white' | 'brown' | 'rain';
@@ -36,6 +36,7 @@ const NOISE_OPTIONS: { id: NoisePreset; label: string; desc: string }[] = [
 ];
 
 export const TimerView: React.FC<Props> = ({ tasks = [], onStateChange }) => {
+  const api = useSmarttingoApi();
   const [taskType, setTaskType] = useState('Focus Session');
   const [totalMinutes, setTotalMinutes] = useState(25);
   const [remainingSeconds, setRemainingSeconds] = useState(25 * 60);
@@ -492,6 +493,7 @@ export const TimerView: React.FC<Props> = ({ tasks = [], onStateChange }) => {
           ref={svgRef}
           width={size}
           height={size}
+          className="rotary-svg"
           style={{
             cursor: isSetupMode ? 'grab' : 'default',
             userSelect: 'none',
@@ -499,10 +501,13 @@ export const TimerView: React.FC<Props> = ({ tasks = [], onStateChange }) => {
           }}
           onPointerDown={(e) => {
             if (!isSetupMode) return;
+            e.preventDefault();
+            window.getSelection()?.removeAllRanges();
             isDraggingRef.current = true;
             e.currentTarget.setPointerCapture(e.pointerId);
             handleDialPointer(e, true);
           }}
+          onDragStart={(e) => e.preventDefault()}
           onPointerMove={(e) => {
             if (isDraggingRef.current) handleDialPointer(e, false);
           }}

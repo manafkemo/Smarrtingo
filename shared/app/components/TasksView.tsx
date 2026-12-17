@@ -6,19 +6,21 @@ import {
   Clock,
   Edit2,
   Flag,
+  GripVertical,
   Image as ImageIcon,
   ListChecks,
   Paperclip,
   Pin,
   Plus,
   Repeat,
+  Search,
   Share2,
   Sparkles,
   Tag,
   Trash2,
   X,
 } from 'lucide-react';
-import { api, playAudioAsset } from '../api';
+import { playAudioAsset, useSmarttingoApi } from '../platform';
 import {
   AppState,
   RepeatConfig,
@@ -35,12 +37,13 @@ import {
   renderSmarttingoIcon,
 } from '../utils/iconMap';
 import { ShareTaskModal } from './ShareTaskModal';
+import { SmarttingoMascot } from './SmarttingoMascot';
 
 interface Props {
   state: AppState;
   onStateChange: (next: AppState) => void;
   onSyncAfterChange: () => void;
-  onShowToast: (msg: string) => void;
+  onShowToast: (msg: string, undo?: () => void) => void;
 }
 
 const DEFAULT_CAT_IDS = new Set([
@@ -95,7 +98,11 @@ export const TasksView: React.FC<Props> = ({
   onSyncAfterChange,
   onShowToast,
 }) => {
+  const api = useSmarttingoApi();
   const [selectedCatId, setSelectedCatId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [priorityFilter, setPriorityFilter] = useState<number | null>(null);
+  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
   const [showAddTask, setShowAddTask] = useState(false);
   const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [editingCat, setEditingCat] = useState<TaskCategory | null>(null);
@@ -121,7 +128,9 @@ export const TasksView: React.FC<Props> = ({
   const [subtaskDrafts, setSubtaskDrafts] = useState<string[]>([]);
   const [newSubtaskText, setNewSubtaskText] = useState('');
   const [showSubtasksInput, setShowSubtasksInput] = useState(false);
-  const [mediaDrafts, setMediaDrafts] = useState<string[]>([]);
+  const [mediaDrafts, setMediaDrafts] = useState<
+    Array<{ url: string; key: string | null }>
+  >([]);
   const [isPinned, setIsPinned] = useState(false);
 
   // Add/Edit Category Form State
@@ -178,8 +187,20 @@ export const TasksView: React.FC<Props> = ({
         (t) => !t.isCompleted && t.category.id === selectedCatId,
       );
     }
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      list = list.filter(
+        (t) =>
+          t.title.toLowerCase().includes(q) ||
+          t.description.toLowerCase().includes(q) ||
+          t.category.name.toLowerCase().includes(q),
+      );
+    }
+    if (priorityFilter !== null) {
+      list = list.filter((t) => t.priority === priorityFilter);
+    }
     return [...list].sort((a, b) => Number(b.isPinned) - Number(a.isPinned));
-  }, [state.tasks, selectedCatId, todayStr]);
+  }, [state.tasks, selectedCatId, todayStr, searchQuery, priorityFilter]);
 
   const selectedCatLabel = useMemo(() => {
     if (!selectedCatId) return null;
@@ -188,29 +209,76 @@ export const TasksView: React.FC<Props> = ({
     return state.taskCategories.find((c) => c.id === selectedCatId)?.name ?? null;
   }, [selectedCatId, state.taskCategories]);
 
-  const readFilesAsDataUrls = (
+  const readFilesAsUploadedMedia = (
     files: FileList | null,
-    onDone: (urls: string[]) => void,
+    onDone: (items: Array<{ url: string; key: string | null }>) => void,
   ) => {
     if (!files || files.length === 0) return;
     const promises = Array.from(files).map(
       (file) =>
-        new Promise<string>((resolve) => {
+        new Promise<{ url: string; key: string | null } | null>((resolve) => {
           const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result ?? ''));
-          reader.onerror = () => resolve('');
+          reader.onload = async () => {
+            const raw = String(reader.result ?? '');
+            if (!raw) {
+              resolve(null);
+              return;
+            }
+            if (api.uploadMedia) {
+              try {
+                resolve(await api.uploadMedia(raw, file.name));
+                return;
+              } catch {
+                // Keep inline fallback if upload fails while offline
+              }
+            }
+            resolve({ url: raw, key: null });
+          };
+          reader.onerror = () => resolve(null);
           reader.readAsDataURL(file);
         }),
     );
-    void Promise.all(promises).then((res) => onDone(res.filter(Boolean)));
+    void Promise.all(promises).then((res) =>
+      onDone(
+        res.filter((item): item is { url: string; key: string | null } =>
+          Boolean(item && item.url),
+        ),
+      ),
+    );
   };
 
   const handleToggleComplete = async (e: React.MouseEvent, task: Task) => {
     e.stopPropagation();
-    if (!task.isCompleted) {
+    const wasCompleted = task.isCompleted;
+    if (!wasCompleted) {
       playAudioAsset('success');
     }
     const next = await api.toggleTaskCompletion(task.id);
+    onStateChange(next);
+    onSyncAfterChange();
+    onShowToast(
+      wasCompleted ? `Reopened "${task.title}"` : `Completed "${task.title}"`,
+      () => {
+        void api.toggleTaskCompletion(task.id).then((restored) => {
+          onStateChange(restored);
+          onSyncAfterChange();
+        });
+      },
+    );
+  };
+
+  const handleDropReorder = async (targetTaskId: string) => {
+    const sourceId = draggingTaskId;
+    setDraggingTaskId(null);
+    if (!sourceId || sourceId === targetTaskId || !api.reorderTasks) return;
+    const ids = state.tasks.map((t) => t.id);
+    const fromIdx = ids.indexOf(sourceId);
+    const toIdx = ids.indexOf(targetTaskId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const nextIds = [...ids];
+    const [moved] = nextIds.splice(fromIdx, 1);
+    nextIds.splice(toIdx, 0, moved);
+    const next = await api.reorderTasks(nextIds);
     onStateChange(next);
     onSyncAfterChange();
   };
@@ -256,7 +324,10 @@ export const TasksView: React.FC<Props> = ({
       endTime: endTime ? `${dueDate}T${endTime}:00` : null,
       subtasks: subtaskDrafts,
       repeatConfig,
-      mediaPaths: mediaDrafts,
+      mediaPaths: mediaDrafts.map((m) => m.url),
+      mediaKeys: mediaDrafts
+        .map((m) => m.key)
+        .filter((k): k is string => Boolean(k)),
       isPinned,
     });
     onStateChange(next);
@@ -514,6 +585,52 @@ export const TasksView: React.FC<Props> = ({
         })}
       </div>
 
+      {/* Search + Priority Filter Toolbar */}
+      <div className="tasks-search-bar">
+        <div className="tasks-search-input-wrap">
+          <Search size={15} color="var(--text-muted)" />
+          <input
+            type="search"
+            className="tasks-search-input"
+            placeholder="Search tasks, notes, or categories..."
+            aria-label="Search tasks"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 22, height: 22 }}
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          {(
+            [
+              [null, 'All Priorities'],
+              [3, 'High'],
+              [2, 'Med'],
+              [1, 'Low'],
+            ] as const
+          ).map(([lvl, lbl]) => (
+            <button
+              key={lbl}
+              type="button"
+              className={`chip ${priorityFilter === lvl ? 'selected' : ''}`}
+              style={{ padding: '5px 10px', fontSize: 11.5 }}
+              onClick={() => setPriorityFilter(lvl)}
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Filter Indicator Row when filtering */}
       {selectedCatLabel && (
         <div
@@ -544,11 +661,9 @@ export const TasksView: React.FC<Props> = ({
           className="card"
           style={{ padding: 44, textAlign: 'center', color: 'var(--text-muted)' }}
         >
-          <img
-            src="/assets/smarttingo-logo.png"
-            alt="Smarttingo"
-            style={{ width: 88, height: 88, objectFit: 'contain', marginBottom: 12 }}
-          />
+          <div style={{ margin: '0 auto 12px', display: 'flex', justifyContent: 'center' }}>
+            <SmarttingoMascot size={92} color="var(--primary)" />
+          </div>
           <div style={{ fontSize: 16.5, fontWeight: 700, marginBottom: 6 }}>
             {selectedCatLabel ? `No Tasks In ${selectedCatLabel}` : 'No Tasks Yet!'}
           </div>
@@ -566,7 +681,18 @@ export const TasksView: React.FC<Props> = ({
           return (
             <div
               key={task.id}
+              draggable={Boolean(api.reorderTasks)}
+              onDragStart={() => setDraggingTaskId(task.id)}
+              onDragOver={(e) => {
+                if (api.reorderTasks) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                void handleDropReorder(task.id);
+              }}
+              onDragEnd={() => setDraggingTaskId(null)}
               className={`task-tile-flutter ${task.isCompleted ? 'completed' : ''}`}
+              style={{ opacity: draggingTaskId === task.id ? 0.5 : undefined }}
               onClick={() => setDetailTask(task)}
             >
               {/* Left vertical priority stripe (matching Flutter TaskTile) */}
@@ -574,6 +700,22 @@ export const TasksView: React.FC<Props> = ({
                 className="task-priority-bar"
                 style={{ background: task.isCompleted ? '#0F5257' : pInfo.color }}
               />
+
+              {api.reorderTasks && (
+                <div
+                  title="Drag to reorder"
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    paddingLeft: 8,
+                    color: 'var(--text-muted)',
+                    cursor: 'grab',
+                  }}
+                >
+                  <GripVertical size={15} />
+                </div>
+              )}
 
               {/* Task body */}
               <div
@@ -866,8 +1008,8 @@ export const TasksView: React.FC<Props> = ({
                       multiple
                       hidden
                       onChange={(e) =>
-                        readFilesAsDataUrls(e.target.files, (urls) =>
-                          setMediaDrafts((prev) => [...prev, ...urls]),
+                        readFilesAsUploadedMedia(e.target.files, (items) =>
+                          setMediaDrafts((prev) => [...prev, ...items]),
                         )
                       }
                     />
@@ -959,18 +1101,19 @@ export const TasksView: React.FC<Props> = ({
                 {/* Media thumbnails */}
                 {mediaDrafts.length > 0 && (
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    {mediaDrafts.map((src, idx) => (
+                    {mediaDrafts.map((item, idx) => (
                       <div key={idx} style={{ position: 'relative' }}>
                         <img
-                          src={src}
+                          src={item.url}
                           alt="attachment"
                           style={{ width: 64, height: 64, borderRadius: 10, objectFit: 'cover' }}
                         />
                         <button
                           type="button"
-                          onClick={() =>
-                            setMediaDrafts((p) => p.filter((_, i) => i !== idx))
-                          }
+                          onClick={() => {
+                            if (item.key) void api.deleteMedia?.(item.key);
+                            setMediaDrafts((p) => p.filter((_, i) => i !== idx));
+                          }}
                           style={{
                             position: 'absolute',
                             top: -5,
@@ -1545,6 +1688,175 @@ export const TasksView: React.FC<Props> = ({
               }}
             />
 
+            {/* Date, Time, Category & Repeat Editor inside Detail */}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                gap: 8,
+                marginTop: 12,
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
+                  Due Date
+                </div>
+                <input
+                  type="date"
+                  className="input"
+                  value={activeDetailTask.date.slice(0, 10)}
+                  onChange={async (e) => {
+                    if (!e.target.value) return;
+                    const timePart = activeDetailTask.date.includes('T')
+                      ? activeDetailTask.date.slice(10)
+                      : 'T09:00:00';
+                    onStateChange(
+                      await api.updateTask({
+                        ...activeDetailTask,
+                        date: `${e.target.value}${timePart}`,
+                      }),
+                    );
+                    onSyncAfterChange();
+                  }}
+                />
+              </div>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
+                  Time
+                </div>
+                <input
+                  type="time"
+                  className="input"
+                  value={
+                    activeDetailTask.date.includes('T')
+                      ? activeDetailTask.date.slice(11, 16)
+                      : '09:00'
+                  }
+                  onChange={async (e) => {
+                    const dayPart = activeDetailTask.date.slice(0, 10);
+                    onStateChange(
+                      await api.updateTask({
+                        ...activeDetailTask,
+                        date: `${dayPart}T${e.target.value || '09:00'}:00`,
+                      }),
+                    );
+                    onSyncAfterChange();
+                  }}
+                />
+              </div>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
+                  Category
+                </div>
+                <select
+                  className="select"
+                  value={activeDetailTask.category.id}
+                  onChange={async (e) => {
+                    const cat =
+                      state.taskCategories.find((c) => c.id === e.target.value) ??
+                      activeDetailTask.category;
+                    onStateChange(
+                      await api.updateTask({ ...activeDetailTask, category: cat }),
+                    );
+                    onSyncAfterChange();
+                  }}
+                >
+                  {state.taskCategories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div
+              style={{
+                marginTop: 12,
+                padding: 10,
+                borderRadius: 12,
+                background: 'var(--surface-alt)',
+                border: '1px solid var(--border)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Repeat size={13} /> Repeat Schedule
+                </span>
+                <button
+                  type="button"
+                  className={`chip ${activeDetailTask.repeatConfig ? 'selected' : ''}`}
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                  onClick={async () => {
+                    const nextCfg: RepeatConfig | null = activeDetailTask.repeatConfig
+                      ? null
+                      : {
+                          frequency: 0,
+                          repeatOn: [],
+                          repeatMonths: [],
+                          interval: 1,
+                          endDate: null,
+                          occurrences: null,
+                        };
+                    onStateChange(
+                      await api.updateTask({
+                        ...activeDetailTask,
+                        repeatConfig: nextCfg,
+                      }),
+                    );
+                    onSyncAfterChange();
+                  }}
+                >
+                  {activeDetailTask.repeatConfig ? 'Enabled' : 'Enable Repeat'}
+                </button>
+              </div>
+
+              {activeDetailTask.repeatConfig && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: 8, marginTop: 8 }}>
+                  <select
+                    className="select"
+                    value={activeDetailTask.repeatConfig.frequency}
+                    onChange={async (e) => {
+                      onStateChange(
+                        await api.updateTask({
+                          ...activeDetailTask,
+                          repeatConfig: {
+                            ...activeDetailTask.repeatConfig!,
+                            frequency: Number(e.target.value),
+                          },
+                        }),
+                      );
+                      onSyncAfterChange();
+                    }}
+                  >
+                    <option value={0}>Daily</option>
+                    <option value={1}>Weekly</option>
+                    <option value={2}>Monthly</option>
+                    <option value={3}>Yearly</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    className="input"
+                    value={activeDetailTask.repeatConfig.interval}
+                    onChange={async (e) => {
+                      onStateChange(
+                        await api.updateTask({
+                          ...activeDetailTask,
+                          repeatConfig: {
+                            ...activeDetailTask.repeatConfig!,
+                            interval: Math.max(1, Number(e.target.value) || 1),
+                          },
+                        }),
+                      );
+                      onSyncAfterChange();
+                    }}
+                    title="Repeat every N intervals"
+                  />
+                </div>
+              )}
+            </div>
+
             {/* Media Attachments in Detail */}
             <div style={{ marginTop: 14 }}>
               <div
@@ -1566,10 +1878,20 @@ export const TasksView: React.FC<Props> = ({
                     multiple
                     hidden
                     onChange={(e) =>
-                      readFilesAsDataUrls(e.target.files, async (urls) => {
+                      readFilesAsUploadedMedia(e.target.files, async (items) => {
+                        const nextKeys = [
+                          ...(activeDetailTask.mediaKeys ?? []),
+                          ...items
+                            .map((item) => item.key)
+                            .filter((k): k is string => Boolean(k)),
+                        ];
                         const updated = {
                           ...activeDetailTask,
-                          mediaPaths: [...activeDetailTask.mediaPaths, ...urls],
+                          mediaPaths: [
+                            ...activeDetailTask.mediaPaths,
+                            ...items.map((item) => item.url),
+                          ],
+                          mediaKeys: nextKeys,
                         };
                         onStateChange(await api.updateTask(updated));
                         onSyncAfterChange();
@@ -1595,9 +1917,14 @@ export const TasksView: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={async () => {
+                          const removedKey = activeDetailTask.mediaKeys?.[idx] ?? src;
+                          void api.deleteMedia?.(removedKey);
                           const updated = {
                             ...activeDetailTask,
                             mediaPaths: activeDetailTask.mediaPaths.filter(
+                              (_, i) => i !== idx,
+                            ),
+                            mediaKeys: (activeDetailTask.mediaKeys ?? []).filter(
                               (_, i) => i !== idx,
                             ),
                           };

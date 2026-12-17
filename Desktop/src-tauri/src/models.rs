@@ -157,6 +157,8 @@ pub struct Task {
     #[serde(default)]
     pub media_paths: Vec<String>,
     #[serde(default)]
+    pub media_keys: Vec<String>,
+    #[serde(default)]
     pub subtasks: Vec<SubTask>,
     pub repeat_config: Option<RepeatConfig>,
     #[serde(default)]
@@ -232,12 +234,14 @@ pub struct McpConfigState {
     #[serde(default = "default_auth_mode")]
     pub auth_mode: String,
     pub better_auth_url: Option<String>,
+    #[serde(default)]
+    pub better_auth_session_token: Option<String>,
     pub last_sync_at: Option<String>,
     pub last_error: Option<String>,
 }
 
 fn default_auth_mode() -> String {
-    "local".into()
+    "better_auth".into()
 }
 
 impl Default for McpConfigState {
@@ -256,8 +260,9 @@ impl Default for McpConfigState {
             token_prefix: None,
             is_connected: false,
             banner_dismissed: false,
-            auth_mode: "local".into(),
-            better_auth_url: None,
+            auth_mode: "better_auth".into(),
+            better_auth_url: Some("http://127.0.0.1:8787".into()),
+            better_auth_session_token: None,
             last_sync_at: None,
             last_error: None,
         }

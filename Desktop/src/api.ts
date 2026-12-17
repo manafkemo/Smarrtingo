@@ -52,6 +52,7 @@ export const api = {
     subtasks: string[];
     repeatConfig?: RepeatConfig | null;
     mediaPaths?: string[];
+    mediaKeys?: string[];
     isPinned: boolean;
   }) => callBackend<AppState>('create_task', { input }),
   updateTask: (task: Task) => callBackend<AppState>('update_task', { task }),

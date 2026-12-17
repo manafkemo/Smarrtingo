@@ -1,6 +1,7 @@
 import React from 'react';
 import { CheckCircle2, ClipboardList, Image as ImageIcon, Link2, X } from 'lucide-react';
 import { Task, priorityMeta } from '../types';
+import { SmarttingoMascot } from './SmarttingoMascot';
 
 interface Props {
   task: Task;
@@ -179,11 +180,7 @@ export const ShareTaskModal: React.FC<Props> = ({
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <img
-                src="/assets/smarttingo-logo.png"
-                alt="Smarttingo"
-                style={{ width: 36, height: 36, borderRadius: 8 }}
-              />
+              <SmarttingoMascot size={36} color="#0F5257" />
               <div>
                 <div style={{ fontWeight: 900, fontSize: 16 }}>Smarttingo</div>
                 <div style={{ fontSize: 11, opacity: 0.7 }}>

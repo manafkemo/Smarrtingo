@@ -34,6 +34,7 @@ export interface Task {
   endTime?: string | null;
   completedAt?: string | null;
   mediaPaths: string[];
+  mediaKeys?: string[];
   subtasks: SubTask[];
   repeatConfig?: RepeatConfig | null;
   isPinned: boolean;
@@ -88,6 +89,7 @@ export interface McpConfigState {
   bannerDismissed: boolean;
   authMode: string;
   betterAuthUrl?: string | null;
+  betterAuthSessionToken?: string | null;
   lastSyncAt?: string | null;
   lastError?: string | null;
 }

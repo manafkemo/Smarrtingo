@@ -15,18 +15,20 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { api } from '../api';
+import { useSmarttingoApi } from '../platform';
 import {
   AppState,
   EmergencyActionResult,
   ProductivityAnalytics,
 } from '../types';
+import { SmarttingoMascot } from './SmarttingoMascot';
 
 /* ── Emergency Mode Modal (Unload -> Extreme Focus -> Complete) ───────────── */
 export const EmergencyModal: React.FC<{
   state: AppState;
   onClose: () => void;
 }> = ({ state, onClose }) => {
+  const api = useSmarttingoApi();
   const [step, setStep] = useState<'input' | 'execution' | 'completed'>('input');
   const [stuckText, setStuckText] = useState('');
   const [loading, setLoading] = useState(false);
@@ -158,7 +160,11 @@ export const EmergencyModal: React.FC<{
     );
   }
 
-  const pendingTasks = state.tasks.filter((t) => !t.isCompleted).slice(0, 5);
+  const pendingTasks = [...state.tasks]
+    .filter((t) => !t.isCompleted)
+    .sort((a, b) => b.priority - a.priority || a.date.localeCompare(b.date))
+    .slice(0, 5);
+  const topPriorityTask = pendingTasks[0] ?? null;
 
   return (
     <div className="emergency-backdrop" onClick={onClose}>
@@ -172,11 +178,9 @@ export const EmergencyModal: React.FC<{
             <X size={18} />
           </button>
         </div>
-        <img
-          src="/assets/smarttingo-logo.png"
-          alt="Smarttingo"
-          style={{ width: 76, height: 76, marginBottom: 12 }}
-        />
+        <div style={{ margin: '0 auto 12px', display: 'flex', justifyContent: 'center' }}>
+          <SmarttingoMascot size={78} color="var(--primary)" />
+        </div>
         <h2 style={{ margin: '0 0 6px' }}>Overwhelmed? Unload Here.</h2>
         <p style={{ color: 'var(--text-muted)', fontSize: 13, marginTop: 0 }}>
           Write anything, or pick a stuck task. Get ONE immediate micro-action.
@@ -217,6 +221,7 @@ export const EmergencyModal: React.FC<{
         )}
 
         <button
+          type="button"
           className="btn btn-primary"
           style={{ width: '100%', marginTop: 18, padding: 13 }}
           disabled={loading}
@@ -225,6 +230,18 @@ export const EmergencyModal: React.FC<{
           <AlertTriangle size={16} />
           {loading ? 'Preparing Action...' : 'GIVE ME ONE ACTION'}
         </button>
+
+        {topPriorityTask && (
+          <button
+            type="button"
+            className="btn btn-outline"
+            style={{ width: '100%', marginTop: 8, padding: 11 }}
+            disabled={loading}
+            onClick={() => void startCoach(topPriorityTask.title)}
+          >
+            DO THIS NOW: {topPriorityTask.title}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -362,6 +379,7 @@ export const McpConnectModal: React.FC<{
   onShowToast,
   onClose,
 }) => {
+  const api = useSmarttingoApi();
   const [tab, setTab] = useState<'configure' | 'prompt'>(initialTab);
   const [client, setClient] = useState<'claude' | 'cursor' | 'antigravity' | 'http'>(
     'claude',
@@ -685,13 +703,16 @@ export const ProfileModal: React.FC<{
   onOpenMcpModal: (tab: 'configure' | 'prompt') => void;
   onClose: () => void;
 }> = ({ state, onStateChange, onShowToast, onOpenMcpModal, onClose }) => {
+  const api = useSmarttingoApi();
   const [fullName, setFullName] = useState(state.mcp.fullName);
   const [email, setEmail] = useState(state.mcp.email ?? '');
   const [serverUrl, setServerUrl] = useState(state.mcp.baseUrl);
-  const [authTab, setAuthTab] = useState<'signup' | 'login' | 'better_auth'>('signup');
+  const [authTab, setAuthTab] = useState<'signup' | 'login'>('signup');
   const [password, setPassword] = useState('');
+  const [showSsoExchange, setShowSsoExchange] = useState(false);
   const [baToken, setBaToken] = useState('');
   const [authMsg, setAuthMsg] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -814,7 +835,7 @@ export const ProfileModal: React.FC<{
           </div>
         </div>
 
-        {/* Account & Better Auth Ready Section */}
+        {/* Unified Better Auth Account Section */}
         <div className="card" style={{ padding: 14, marginBottom: 16 }}>
           <div
             style={{
@@ -822,9 +843,11 @@ export const ProfileModal: React.FC<{
               justifyContent: 'space-between',
               alignItems: 'center',
               marginBottom: 10,
+              flexWrap: 'wrap',
+              gap: 6,
             }}
           >
-            <strong>Authentication & Better Auth</strong>
+            <strong>Account (Better Auth)</strong>
             <span
               style={{
                 display: 'inline-flex',
@@ -838,144 +861,179 @@ export const ProfileModal: React.FC<{
                 fontWeight: 700,
               }}
             >
-              <ShieldCheck size={13} /> Mode: {state.mcp.authMode}
+              <ShieldCheck size={13} /> {state.mcp.betterAuthUrl || state.mcp.baseUrl || 'http://127.0.0.1:8787'}
             </span>
           </div>
 
           <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
             <button
+              type="button"
               className={`chip ${authTab === 'signup' ? 'selected' : ''}`}
-              onClick={() => setAuthTab('signup')}
+              onClick={() => {
+                setAuthTab('signup');
+                setAuthMsg(null);
+              }}
             >
-              Sign Up / Profile
+              Create Account
             </button>
             <button
+              type="button"
               className={`chip ${authTab === 'login' ? 'selected' : ''}`}
-              onClick={() => setAuthTab('login')}
+              onClick={() => {
+                setAuthTab('login');
+                setAuthMsg(null);
+              }}
             >
               Sign In
             </button>
-            <button
-              className={`chip ${authTab === 'better_auth' ? 'selected' : ''}`}
-              onClick={() => setAuthTab('better_auth')}
-            >
-              Better Auth Hook
-            </button>
           </div>
 
-          {authTab === 'better_auth' ? (
-            <div style={{ display: 'grid', gap: 8 }}>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                Better Auth URL:{' '}
-                <code>{state.mcp.betterAuthUrl || 'Not configured yet (set BETTER_AUTH_URL)'}</code>
-                . Paste a Better Auth session token / JWT below to verify and
-                provision that user&apos;s unique MCP:
-              </div>
+          <div style={{ display: 'grid', gap: 8 }}>
+            {authTab === 'signup' && (
               <input
                 className="input"
-                placeholder="Better Auth session token or JWT..."
-                value={baToken}
-                onChange={(e) => setBaToken(e.target.value)}
+                placeholder="Full Name"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
               />
-              <button
-                className="btn btn-primary"
-                onClick={async () => {
-                  try {
-                    setAuthMsg(null);
-                    const next = await api.mcpExchangeBetterAuth(baToken);
-                    onStateChange(next);
-                    onShowToast('Better Auth session verified & unique MCP linked!');
-                  } catch (e) {
-                    setAuthMsg(String(e));
-                  }
-                }}
-              >
-                Exchange Better Auth Session
-              </button>
-            </div>
-          ) : (
-            <div style={{ display: 'grid', gap: 8 }}>
-              {authTab === 'signup' && (
-                <input
-                  className="input"
-                  placeholder="Full Name"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                />
-              )}
-              <input
-                className="input"
-                placeholder="Email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-              <input
-                type="password"
-                className="input"
-                placeholder={
-                  authTab === 'signup'
-                    ? 'Password (to upgrade workspace)'
-                    : 'Password'
-                }
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {authTab === 'signup' ? (
-                  <>
+            )}
+            <input
+              type="email"
+              className="input"
+              placeholder="Email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+            <input
+              type="password"
+              className="input"
+              placeholder={
+                authTab === 'signup'
+                  ? 'Password (min 8 chars — migrates guest workspace)'
+                  : 'Password'
+              }
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              {authTab === 'signup' ? (
+                <>
+                  {state.mcp.isGuest && (
                     <button
+                      type="button"
                       className="btn btn-primary"
+                      disabled={authLoading}
                       onClick={async () => {
-                        onStateChange(
-                          await api.updateUserProfile(fullName, email || null),
-                        );
-                        onShowToast('Profile saved');
+                        try {
+                          setAuthLoading(true);
+                          setAuthMsg(null);
+                          const next = await api.mcpRegister(
+                            fullName,
+                            email,
+                            password,
+                          );
+                          onStateChange(next);
+                          onShowToast('Better Auth account created & unique MCP synced!');
+                        } catch (e) {
+                          setAuthMsg(e instanceof Error ? e.message : String(e));
+                        } finally {
+                          setAuthLoading(false);
+                        }
                       }}
                     >
-                      Save Changes
+                      {authLoading ? 'Creating Account...' : 'Sign Up with Better Auth'}
                     </button>
-                    {state.mcp.isGuest && (
-                      <button
-                        className="btn btn-outline"
-                        onClick={async () => {
-                          try {
-                            setAuthMsg(null);
-                            const next = await api.mcpRegister(
-                              fullName,
-                              email,
-                              password,
-                            );
-                            onStateChange(next);
-                            onShowToast('Account created & unique MCP assigned!');
-                          } catch (e) {
-                            setAuthMsg(String(e));
-                          }
-                        }}
-                      >
-                        Sign Up
-                      </button>
-                    )}
-                  </>
-                ) : (
+                  )}
                   <button
+                    type="button"
+                    className={state.mcp.isGuest ? 'btn btn-outline' : 'btn btn-primary'}
+                    onClick={async () => {
+                      onStateChange(
+                        await api.updateUserProfile(fullName, email || null),
+                      );
+                      onShowToast('Profile saved');
+                    }}
+                  >
+                    Save Profile
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
                     className="btn btn-primary"
+                    disabled={authLoading}
                     onClick={async () => {
                       try {
+                        setAuthLoading(true);
                         setAuthMsg(null);
                         const next = await api.mcpLogin(email, password);
                         onStateChange(next);
-                        onShowToast('Signed in & workspace synced!');
+                        onShowToast('Signed in via Better Auth & workspace synced!');
                       } catch (e) {
-                        setAuthMsg(String(e));
+                        setAuthMsg(e instanceof Error ? e.message : String(e));
+                      } finally {
+                        setAuthLoading(false);
                       }
                     }}
                   >
-                    Sign In
+                    {authLoading ? 'Signing In...' : 'Sign In with Better Auth'}
                   </button>
-                )}
-              </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setShowSsoExchange((v) => !v)}
+                  >
+                    {showSsoExchange ? 'Hide Session Token' : 'Use SSO / Session Token'}
+                  </button>
+                </>
+              )}
             </div>
-          )}
+
+            {authTab === 'login' && showSsoExchange && (
+              <div
+                style={{
+                  marginTop: 6,
+                  padding: 10,
+                  borderRadius: 12,
+                  background: 'var(--surface-alt)',
+                  border: '1px solid var(--border)',
+                  display: 'grid',
+                  gap: 8,
+                }}
+              >
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Paste an existing Better Auth session token or JWT to link this device:
+                </div>
+                <input
+                  className="input"
+                  placeholder="Better Auth session token or JWT..."
+                  value={baToken}
+                  onChange={(e) => setBaToken(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  disabled={authLoading || !baToken.trim()}
+                  onClick={async () => {
+                    try {
+                      setAuthLoading(true);
+                      setAuthMsg(null);
+                      const next = await api.mcpExchangeBetterAuth(baToken);
+                      onStateChange(next);
+                      onShowToast('Better Auth session verified & workspace synced!');
+                    } catch (e) {
+                      setAuthMsg(e instanceof Error ? e.message : String(e));
+                    } finally {
+                      setAuthLoading(false);
+                    }
+                  }}
+                >
+                  Exchange Session Token
+                </button>
+              </div>
+            )}
+          </div>
           {authMsg && (
             <div style={{ fontSize: 12, color: '#ef4444', marginTop: 8 }}>
               {authMsg}

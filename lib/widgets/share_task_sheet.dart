@@ -7,7 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:flutter/foundation.dart'; // For kIsWeb
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import '../models/task_model.dart';
-import '../utils/theme.dart';
+import 'smarttingo_mascot.dart';
 import 'package:intl/intl.dart';
 
 class ShareTaskSheet extends StatefulWidget {
@@ -251,10 +251,10 @@ class _ShareTaskSheetState extends State<ShareTaskSheet> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Image.asset(
-                'assist/images/smarttingo-logo.png',
-                height: 44,
-                width: 44,
+              const SmarttingoMascot(
+                size: 44,
+                color: Color(0xFF0F5257),
+                enableTracking: false,
               ),
               const SizedBox(width: 12),
               Column(

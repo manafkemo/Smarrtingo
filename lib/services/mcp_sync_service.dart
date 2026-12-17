@@ -59,9 +59,22 @@ class McpSyncService {
 
   String _normalizeBase(String baseUrl) {
     final trimmed = baseUrl.trim();
-    return trimmed.endsWith('/')
+    final cleaned = trimmed.endsWith('/')
         ? trimmed.substring(0, trimmed.length - 1)
         : trimmed;
+    final uri = Uri.tryParse(cleaned);
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+      throw Exception('Invalid MCP server URL.');
+    }
+    final isLoopback = uri.host == '127.0.0.1' ||
+        uri.host == 'localhost' ||
+        uri.host == '::1';
+    if (uri.scheme != 'https' && !(uri.scheme == 'http' && isLoopback)) {
+      throw Exception(
+        'Remote MCP URL must use https:// (http:// is allowed only for localhost/127.0.0.1).',
+      );
+    }
+    return cleaned;
   }
 
   Map<String, String> _authHeaders(String token) => {
@@ -84,7 +97,8 @@ class McpSyncService {
         .timeout(const Duration(seconds: 6));
 
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      throw Exception('Guest provision failed (${resp.statusCode}): ${resp.body}');
+      final body = _tryDecodeError(resp.body);
+      throw Exception(body ?? 'Guest provision failed (${resp.statusCode})');
     }
     return McpProvisionResult.fromJson(
       json.decode(resp.body) as Map<String, dynamic>,
@@ -97,6 +111,7 @@ class McpSyncService {
     required String email,
     required String password,
     String? deviceId,
+    String? guestToken,
   }) async {
     final uri = Uri.parse('${_normalizeBase(baseUrl)}/api/auth/register');
     final resp = await _client
@@ -108,6 +123,8 @@ class McpSyncService {
             'email': email,
             'password': password,
             'deviceId': deviceId,
+            if (guestToken != null && guestToken.isNotEmpty)
+              'guestToken': guestToken,
           }),
         )
         .timeout(const Duration(seconds: 8));
@@ -261,6 +278,7 @@ class McpSyncService {
     required String baseUrl,
     required String sessionToken,
     String? deviceId,
+    String? guestToken,
   }) async {
     final uri = Uri.parse(
       '${_normalizeBase(baseUrl)}/api/auth/better-auth/exchange',
@@ -272,6 +290,8 @@ class McpSyncService {
           body: json.encode({
             'sessionToken': sessionToken,
             'deviceId': deviceId,
+            if (guestToken != null && guestToken.isNotEmpty)
+              'guestToken': guestToken,
           }),
         )
         .timeout(const Duration(seconds: 8));

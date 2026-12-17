@@ -331,6 +331,7 @@ $goalBlock''';
         email: email,
         password: password,
         deviceId: _deviceId,
+        guestToken: _isGuest ? _token : null,
       );
       await _applyProvisionResult(res);
       await pushLocalSnapshot();
@@ -378,6 +379,7 @@ $goalBlock''';
         baseUrl: _baseUrl,
         sessionToken: sessionToken,
         deviceId: _deviceId,
+        guestToken: _isGuest ? _token : null,
       );
       await _applyProvisionResult(res);
       await _performInitialMergeSync();

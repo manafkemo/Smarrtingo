@@ -8,12 +8,13 @@ import '../providers/mcp_provider.dart';
 import '../widgets/task_tile.dart';
 import '../widgets/category_card.dart';
 import '../widgets/delete_confirmation_dialog.dart';
+import '../widgets/smarttingo_mascot.dart';
 import '../widgets/task_detail_sheet.dart';
 import '../widgets/mcp_connect_sheet.dart';
 import '../utils/theme.dart';
 import 'add_task_screen.dart';
 import 'add_category_screen.dart'; // Import the new screen
-import 'smart_todo_screen.dart';
+import 'priority_matrix_screen.dart';
 
 import 'habit_tracker_screen.dart';
 import 'calendar_screen.dart'; // New
@@ -34,7 +35,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final List<Widget> _screens = [
     const HomeContent(),
     const CalendarScreen(), // Placeholder
-    const SmartTodoScreen(),
+    const PriorityMatrixScreen(),
     const HabitTrackerScreen(), // Replaced Stats
     const TimerScreen(), // Placeholder
   ];
@@ -197,7 +198,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           BottomNavigationBarItem(
             icon: Icon(Icons.track_changes_outlined),
-            label: 'Smarttingo',
+            label: 'Matrix',
           ),
           BottomNavigationBarItem(
             icon: Icon(Icons.grid_view_rounded),
@@ -416,11 +417,9 @@ class _HomeContentState extends State<HomeContent> {
                               mainAxisSize: MainAxisSize.min,
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Image.asset(
-                                  'assist/images/smarttingo-logo.png',
-                                  width: 90,
-                                  height: 90,
-                                  fit: BoxFit.contain,
+                                const SmarttingoMascot(
+                                  size: 92,
+                                  color: AppColors.primary,
                                 ),
                                 const SizedBox(height: 10),
                                 Text(

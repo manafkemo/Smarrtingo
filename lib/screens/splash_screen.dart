@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../utils/theme.dart';
+import '../widgets/smarttingo_mascot.dart';
 import 'onboarding_screen.dart';
 import 'home_screen.dart';
 
@@ -61,11 +62,9 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Image.asset(
-                'assist/images/smarttingo-logo.png',
-                width: 180,
-                height: 180,
-                fit: BoxFit.contain,
+              const SmarttingoMascot(
+                size: 180,
+                color: AppColors.primary,
               ),
               const SizedBox(height: 24),
               const Text(

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../providers/emergency_provider.dart';
 import '../../providers/task_provider.dart';
+import '../../widgets/smarttingo_mascot.dart';
 import '../../widgets/task_selection_bottom_sheet.dart';
 
 class EmergencyInputView extends StatefulWidget {
@@ -54,11 +55,9 @@ class _EmergencyInputViewState extends State<EmergencyInputView> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Image.asset(
-                      'assist/images/smarttingo-logo.png',
-                      width: 100,
-                      height: 100,
-                      errorBuilder: (context, error, stackTrace) => const Icon(Icons.psychology, color: Color(0xFF004D40), size: 60),
+                    const SmarttingoMascot(
+                      size: 96,
+                      color: Color(0xFF004D40),
                     ),
                     const SizedBox(height: 24),
                     Text(

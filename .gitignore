@@ -87,3 +87,18 @@ smart_todo_app.iml
 skills-lock.json
 teardowns/
 
+# Cloudflare Workers local dev state & secrets
+.dev.vars
+.dev.vars.*
+.wrangler/
+
+# Node.js / Vite / local database files
+node_modules/
+dist/
+*.db
+*.sqlite
+*.sqlite3
+mcp_server/better_auth_service/data/
+
+
+

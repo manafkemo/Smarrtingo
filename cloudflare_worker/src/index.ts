@@ -33,13 +33,15 @@ app.use(
   '*',
   cors({
     origin: (origin, c) => {
-      if (!origin) return TRUSTED_ORIGINS[0];
+      if (!origin) return null;
       const extra = (c.env.SMARTTINGO_CORS_ORIGINS || '')
         .split(',')
-        .map((s: string) => s.trim())
+        .map((s: string) => s.trim().replace(/\/+$/, ''))
         .filter(Boolean);
-      const allowed = new Set([...TRUSTED_ORIGINS, ...extra]);
-      return allowed.has(origin) ? origin : TRUSTED_ORIGINS[0];
+      const baUrl = c.env.BETTER_AUTH_URL?.trim().replace(/\/+$/, '');
+      const allowed = new Set([...TRUSTED_ORIGINS, ...extra, ...(baUrl ? [baUrl] : [])]);
+      const normalized = origin.trim().replace(/\/+$/, '');
+      return allowed.has(normalized) ? origin : null;
     },
     credentials: true,
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -243,10 +245,53 @@ app.get('/api/sync/snapshot', async (c) => {
   return c.json(await exportSnapshot(db, user.id));
 });
 
+const MAX_SNAPSHOT_BYTES = 5 * 1024 * 1024;
+const MAX_SNAPSHOT_ITEMS = 5000;
+
 app.put('/api/sync/snapshot', async (c) => {
   const user = await requireAuthUser(c.env, c.req.raw);
   if (!user) return c.json({ detail: 'Unauthorized' }, 401);
-  const snap = (await c.req.json()) as SnapshotDto;
+
+  const clHeader = Number(c.req.header('content-length') || '0');
+  if (Number.isFinite(clHeader) && clHeader > MAX_SNAPSHOT_BYTES) {
+    return c.json({ detail: 'Snapshot payload exceeds 5 MB limit.' }, 413);
+  }
+
+  const rawText = await c.req.text();
+  if (new TextEncoder().encode(rawText).byteLength > MAX_SNAPSHOT_BYTES) {
+    return c.json({ detail: 'Snapshot payload exceeds 5 MB limit.' }, 413);
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return c.json({ detail: 'Invalid JSON snapshot payload.' }, 400);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return c.json({ detail: 'Snapshot payload must be a JSON object.' }, 400);
+  }
+
+  const candidate = parsed as Partial<SnapshotDto>;
+  const snap: SnapshotDto = {
+    tasks: Array.isArray(candidate.tasks) ? candidate.tasks : [],
+    taskCategories: Array.isArray(candidate.taskCategories) ? candidate.taskCategories : [],
+    habits: Array.isArray(candidate.habits) ? candidate.habits : [],
+    habitCategories: Array.isArray(candidate.habitCategories) ? candidate.habitCategories : [],
+    habitCompletions: Array.isArray(candidate.habitCompletions) ? candidate.habitCompletions : [],
+    updatedAt: typeof candidate.updatedAt === 'string' ? candidate.updatedAt : new Date().toISOString(),
+  };
+
+  const totalItems =
+    snap.tasks.length +
+    snap.taskCategories.length +
+    snap.habits.length +
+    snap.habitCategories.length +
+    snap.habitCompletions.length;
+  if (totalItems > MAX_SNAPSHOT_ITEMS) {
+    return c.json({ detail: `Snapshot exceeds ${MAX_SNAPSHOT_ITEMS} items limit.` }, 413);
+  }
+
   const db = drizzle(c.env.DB, { schema });
   const updated = await replaceSnapshot(
     db,

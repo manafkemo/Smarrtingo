@@ -1,4 +1,5 @@
 import { and, eq } from 'drizzle-orm';
+import type { BatchItem } from 'drizzle-orm/batch';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import {
   habitCategories,
@@ -9,6 +10,7 @@ import {
   smarttingoProfiles,
   taskCategories,
   tasks,
+  user,
   userTokens,
 } from './db/schema';
 import {
@@ -156,12 +158,34 @@ export function buildMcpBundle(
   rawToken: string | null,
 ) {
   const base = baseUrl.replace(/\/+$/, '');
+  const mcpUrl = `${base}/u/${profile.mcpSlug}/mcp`;
+  const bearerMcpUrl = `${base}/mcp`;
+  const tokenDisplay = rawToken ?? `${profile.mcpTokenPrefix}<your_token>`;
   return {
-    mcpUrl: `${base}/u/${profile.mcpSlug}/mcp`,
-    bearerMcpUrl: `${base}/mcp`,
+    mcpUrl,
+    bearerMcpUrl,
     tokenPrefix: profile.mcpTokenPrefix,
     token: rawToken,
     transport: 'streamable-http',
+    claudeDesktopConfig: {
+      mcpServers: {
+        smarttingo: { url: mcpUrl },
+      },
+    },
+    cursorConfig: {
+      mcpServers: {
+        smarttingo: {
+          url: bearerMcpUrl,
+          headers: { Authorization: `Bearer ${tokenDisplay}` },
+        },
+      },
+    },
+    genericHttpConfig: {
+      transport: 'streamable-http',
+      url: mcpUrl,
+      bearerEndpoint: bearerMcpUrl,
+      headers: { Authorization: `Bearer ${tokenDisplay}` },
+    },
   };
 }
 
@@ -537,7 +561,10 @@ export async function deleteWorkspaceByUserId(
       mediaRows.map((m) => m.objectKey),
     ).catch(() => {});
   }
-  await db.delete(smarttingoProfiles).where(eq(smarttingoProfiles.id, userId));
+  await db.batch([
+    db.delete(smarttingoProfiles).where(eq(smarttingoProfiles.id, userId)),
+    db.delete(user).where(eq(user.id, userId)),
+  ]);
 }
 
 export async function exportSnapshot(
@@ -697,91 +724,108 @@ export async function replaceSnapshot(
   snap: SnapshotDto,
 ): Promise<SnapshotDto> {
   // Never store large base64 images inside D1 — offload inline data URIs to UploadThing
+  // Isolate per-image offload errors so a single failure never blocks task sync.
   for (const t of snap.tasks) {
     if (Array.isArray(t.mediaPaths) && t.mediaPaths.length > 0) {
       const sanitized: string[] = [];
       for (const mp of t.mediaPaths) {
-        sanitized.push(
-          mp.startsWith('data:image/')
-            ? await offloadDataUrlToUploadThing(db, uploadThingToken, userId, mp)
-            : mp,
-        );
+        if (typeof mp !== 'string' || !mp.trim()) continue;
+        if (mp.startsWith('data:image/')) {
+          try {
+            const uploadedUrl = await offloadDataUrlToUploadThing(
+              db,
+              uploadThingToken,
+              userId,
+              mp,
+            );
+            sanitized.push(uploadedUrl);
+          } catch {
+            // Retain small data URL if offload failed transiently; drop oversized raw payloads
+            if (mp.length <= 262_144) {
+              sanitized.push(mp);
+            }
+          }
+        } else {
+          sanitized.push(mp);
+        }
       }
       t.mediaPaths = sanitized;
     }
   }
 
-  await db.delete(taskCategories).where(eq(taskCategories.userId, userId));
-  for (let pos = 0; pos < snap.taskCategories.length; pos++) {
-    const c = snap.taskCategories[pos];
-    await db.insert(taskCategories).values({
-      userId,
-      id: c.id,
-      name: c.name,
-      iconCodePoint: c.iconCodePoint,
-      iconFontFamily: c.iconFontFamily ?? null,
-      iconFontPackage: c.iconFontPackage ?? null,
-      colorValue: c.colorValue,
-      position: pos,
-    });
-  }
+  const stmts: BatchItem<'sqlite'>[] = [
+    db.delete(taskCategories).where(eq(taskCategories.userId, userId)),
+    ...snap.taskCategories.map((c, pos) =>
+      db.insert(taskCategories).values({
+        userId,
+        id: c.id,
+        name: c.name,
+        iconCodePoint: c.iconCodePoint,
+        iconFontFamily: c.iconFontFamily ?? null,
+        iconFontPackage: c.iconFontPackage ?? null,
+        colorValue: c.colorValue,
+        position: pos,
+      }),
+    ),
+    db.delete(tasks).where(eq(tasks.userId, userId)),
+    ...snap.tasks.map((t) =>
+      db.insert(tasks).values({
+        userId,
+        id: t.id,
+        title: t.title,
+        description: t.description ?? '',
+        priority: t.priority ?? 0,
+        categoryJson: JSON.stringify(t.category),
+        isCompleted: t.isCompleted ? 1 : 0,
+        dueDate: t.date,
+        createdAt: t.createdAt,
+        endTime: t.endTime ?? null,
+        completedAt: t.completedAt ?? null,
+        mediaPathsJson: JSON.stringify(t.mediaPaths ?? []),
+        subtasksJson: JSON.stringify(t.subtasks ?? []),
+        repeatConfigJson: t.repeatConfig ? JSON.stringify(t.repeatConfig) : null,
+        isPinned: t.isPinned ? 1 : 0,
+      }),
+    ),
+    db.delete(habits).where(eq(habits.userId, userId)),
+    ...snap.habits.map((h) =>
+      db.insert(habits).values({
+        userId,
+        id: h.id,
+        name: h.name,
+        category: h.category ?? null,
+        dailyTarget: h.dailyTarget ?? 1,
+        frequency: h.frequency ?? 0,
+        selectedDaysJson: JSON.stringify(h.selectedDays ?? [1, 2, 3, 4, 5, 6, 7]),
+        colorValue: h.colorValue,
+        iconCodePoint: h.iconCodePoint,
+        createdAt: h.createdAt,
+      }),
+    ),
+    db.delete(habitCategories).where(eq(habitCategories.userId, userId)),
+    ...(snap.habitCategories ?? []).map((hc) =>
+      db.insert(habitCategories).values({
+        userId,
+        id: hc.id,
+        name: hc.name,
+        iconCodePoint: hc.iconCodePoint,
+      }),
+    ),
+    db.delete(habitCompletions).where(eq(habitCompletions.userId, userId)),
+    ...(snap.habitCompletions ?? []).map((comp) =>
+      db.insert(habitCompletions).values({
+        userId,
+        habitId: comp.habitId,
+        completionDate: comp.date,
+        currentValue: comp.currentValue ?? 1,
+        status: comp.status ?? 0,
+      }),
+    ),
+  ];
 
-  await db.delete(tasks).where(eq(tasks.userId, userId));
-  for (const t of snap.tasks) {
-    await db.insert(tasks).values({
-      userId,
-      id: t.id,
-      title: t.title,
-      description: t.description ?? '',
-      priority: t.priority ?? 0,
-      categoryJson: JSON.stringify(t.category),
-      isCompleted: t.isCompleted ? 1 : 0,
-      dueDate: t.date,
-      createdAt: t.createdAt,
-      endTime: t.endTime ?? null,
-      completedAt: t.completedAt ?? null,
-      mediaPathsJson: JSON.stringify(t.mediaPaths ?? []),
-      subtasksJson: JSON.stringify(t.subtasks ?? []),
-      repeatConfigJson: t.repeatConfig ? JSON.stringify(t.repeatConfig) : null,
-      isPinned: t.isPinned ? 1 : 0,
-    });
-  }
-
-  await db.delete(habits).where(eq(habits.userId, userId));
-  for (const h of snap.habits) {
-    await db.insert(habits).values({
-      userId,
-      id: h.id,
-      name: h.name,
-      category: h.category ?? null,
-      dailyTarget: h.dailyTarget ?? 1,
-      frequency: h.frequency ?? 0,
-      selectedDaysJson: JSON.stringify(h.selectedDays ?? [1, 2, 3, 4, 5, 6, 7]),
-      colorValue: h.colorValue,
-      iconCodePoint: h.iconCodePoint,
-      createdAt: h.createdAt,
-    });
-  }
-
-  await db.delete(habitCategories).where(eq(habitCategories.userId, userId));
-  for (const hc of snap.habitCategories ?? []) {
-    await db.insert(habitCategories).values({
-      userId,
-      id: hc.id,
-      name: hc.name,
-      iconCodePoint: hc.iconCodePoint,
-    });
-  }
-
-  await db.delete(habitCompletions).where(eq(habitCompletions.userId, userId));
-  for (const comp of snap.habitCompletions ?? []) {
-    await db.insert(habitCompletions).values({
-      userId,
-      habitId: comp.habitId,
-      completionDate: comp.date,
-      currentValue: comp.currentValue ?? 1,
-      status: comp.status ?? 0,
-    });
+  const [first, ...rest] = stmts;
+  if (first) {
+    await db.batch([first, ...rest]);
   }
 
   return exportSnapshot(db, userId);

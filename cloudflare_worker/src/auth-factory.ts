@@ -24,12 +24,28 @@ export const TRUSTED_ORIGINS = [
   'http://tauri.localhost',
 ];
 
+export function isLoopbackOrigin(urlOrOrigin: string): boolean {
+  const lower = urlOrOrigin.trim().toLowerCase();
+  return (
+    lower.startsWith('http://127.0.0.1') ||
+    lower.startsWith('http://localhost') ||
+    lower.startsWith('http://[::1]')
+  );
+}
+
 export function createAuth(env: Env, requestOrigin?: string) {
   const db = drizzle(env.DB, { schema });
   const baseURL = (env.BETTER_AUTH_URL || requestOrigin || 'http://127.0.0.1:8787').replace(
     /\/+$/,
     '',
   );
+  const envSecret = env.BETTER_AUTH_SECRET?.trim();
+  if (!envSecret && !isLoopbackOrigin(baseURL)) {
+    throw new Error('BETTER_AUTH_SECRET must be set in non-local environments.');
+  }
+  const secret =
+    envSecret || 'smarttingo_dev_cloudflare_secret_replace_in_production_32ch';
+
   const extraOrigins = (env.SMARTTINGO_CORS_ORIGINS || '')
     .split(',')
     .map((s) => s.trim())
@@ -41,9 +57,7 @@ export function createAuth(env: Env, requestOrigin?: string) {
       schema,
     }),
     baseURL,
-    secret:
-      env.BETTER_AUTH_SECRET ||
-      'smarttingo_dev_cloudflare_secret_replace_in_production_32ch',
+    secret,
     trustedOrigins: [...TRUSTED_ORIGINS, ...extraOrigins, baseURL],
     emailAndPassword: {
       enabled: true,

@@ -816,7 +816,7 @@ export const webApi: SmarttingoApi = {
       : '<YOUR_SMT_TOKEN>';
 
     if (template === 'planner') {
-      return `Connect to my Smarttingo MCP server:\n- Unique URL: ${url}\n- Bearer Endpoint: ${bearerUrl}\n- Token: ${tok}\n\nRead smarttingo://tasks/today and smarttingo://habits/summary, then propose my optimal Q1-Q4 Eisenhower schedule for today.`;
+      return `Connect to my Smarttingo MCP server:\n- Unique URL: ${url}\n- Bearer Endpoint: ${bearerUrl}\n- Token: ${tok}\n\nRead smarttingo://tasks/today, smarttingo://habits, and smarttingo://stats/productivity, then propose my optimal Q1-Q4 Eisenhower schedule for today.`;
     }
     if (template === 'breakdown') {
       return `Connect to my Smarttingo MCP server:\n- Unique URL: ${url}\n- Bearer Endpoint: ${bearerUrl}\n- Token: ${tok}\n\nInspect my pending high-priority tasks and call create_task / add subtasks so each goal has clear 10-minute actionable steps.`;

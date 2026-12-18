@@ -1,7 +1,7 @@
 {
   "name": "smarttingo-cloudflare-worker",
   "private": true,
-  "version": "1.0.0",
+  "version": "0.0.1",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8787 --ip 127.0.0.1",

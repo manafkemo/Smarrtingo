@@ -23,6 +23,7 @@ class McpProvider extends ChangeNotifier {
   static const _kEmailKey = 'smarttingo_user_email';
   static const _kIsGuestKey = 'smarttingo_user_is_guest';
   static const _kMcpSlugKey = 'smarttingo_mcp_slug';
+  static const _kBetterAuthSessionKey = 'smarttingo_better_auth_session';
   static const _kBannerDismissedKey = 'smarttingo_mcp_banner_dismissed';
 
   final McpSyncService _syncService;
@@ -40,6 +41,7 @@ class McpProvider extends ChangeNotifier {
   String? _bearerMcpUrl;
   String? _token;
   String? _tokenPrefix;
+  String? _betterAuthSessionToken;
 
   bool _isConnected = false;
   bool _isSyncing = false;
@@ -196,6 +198,7 @@ $goalBlock''';
     _bearerMcpUrl = prefs.getString(_kBearerUrlKey);
     _token = prefs.getString(_kTokenKey);
     _tokenPrefix = prefs.getString(_kTokenPrefixKey);
+    _betterAuthSessionToken = prefs.getString(_kBetterAuthSessionKey);
     _bannerDismissed = prefs.getBool(_kBannerDismissedKey) ?? false;
 
     _isInitialized = true;
@@ -229,6 +232,11 @@ $goalBlock''';
     if (_tokenPrefix != null) {
       await prefs.setString(_kTokenPrefixKey, _tokenPrefix!);
     }
+    if (_betterAuthSessionToken != null) {
+      await prefs.setString(_kBetterAuthSessionKey, _betterAuthSessionToken!);
+    } else {
+      await prefs.remove(_kBetterAuthSessionKey);
+    }
   }
 
   Future<void> dismissBanner() async {
@@ -256,6 +264,10 @@ $goalBlock''';
     _tokenPrefix = res.tokenPrefix;
     if (res.token != null && res.token!.isNotEmpty) {
       _token = res.token;
+    }
+    if (res.betterAuthSessionToken != null &&
+        res.betterAuthSessionToken!.isNotEmpty) {
+      _betterAuthSessionToken = res.betterAuthSessionToken;
     }
     _isConnected = true;
     _lastError = null;
@@ -356,6 +368,7 @@ $goalBlock''';
         baseUrl: _baseUrl,
         email: email,
         password: password,
+        deviceId: _deviceId,
       );
       await _applyProvisionResult(res);
       _initialSyncDone = false;
@@ -393,6 +406,10 @@ $goalBlock''';
   }
 
   Future<void> logoutAccount() async {
+    await _syncService.signOutBetterAuth(
+      baseUrl: _baseUrl,
+      sessionToken: _betterAuthSessionToken,
+    );
     final prefs = await SharedPreferences.getInstance();
     _deviceId = const Uuid().v4();
     await prefs.setString(_kDeviceIdKey, _deviceId);
@@ -404,9 +421,11 @@ $goalBlock''';
     _mcpUrl = null;
     _token = null;
     _tokenPrefix = null;
+    _betterAuthSessionToken = null;
     _isConnected = false;
     _initialSyncDone = false;
     await prefs.remove(_kTokenKey);
+    await prefs.remove(_kBetterAuthSessionKey);
     await prefs.remove(_kMcpUrlKey);
     await prefs.remove(_kMcpSlugKey);
     await prefs.remove(_kUserIdKey);
@@ -416,8 +435,12 @@ $goalBlock''';
   }
 
   Future<void> deleteAccount() async {
-    if (_token != null) {
-      await _syncService.deleteAccount(baseUrl: _baseUrl, token: _token!);
+    if (_token != null || _betterAuthSessionToken != null) {
+      await _syncService.deleteAccount(
+        baseUrl: _baseUrl,
+        token: _token ?? '',
+        betterAuthSessionToken: _betterAuthSessionToken,
+      );
     }
     await _taskProvider.replaceFromSync(
       tasks: [],

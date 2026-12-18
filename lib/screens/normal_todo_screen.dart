@@ -59,6 +59,7 @@ class NormalTodoScreen extends StatelessWidget {
         },
       ),
       floatingActionButton: FloatingActionButton(
+        heroTag: 'normal_todo_add_fab',
         onPressed: () {
           Navigator.push(
             context,

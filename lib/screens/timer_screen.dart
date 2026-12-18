@@ -301,6 +301,7 @@ class _TimerScreenState extends State<TimerScreen> with TickerProviderStateMixin
                   width: 80,
                   height: 80,
                   child: FloatingActionButton(
+                    heroTag: 'timer_play_pause_fab',
                     onPressed: () {
                       if (timerProvider.isSetupMode) {
                         timerProvider.startTimer();

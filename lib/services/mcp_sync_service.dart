@@ -15,6 +15,8 @@ class McpProvisionResult {
   final Map<String, dynamic> cursorConfig;
   final Map<String, dynamic> genericHttpConfig;
 
+  final String? betterAuthSessionToken;
+
   const McpProvisionResult({
     required this.userId,
     required this.fullName,
@@ -28,26 +30,64 @@ class McpProvisionResult {
     required this.claudeDesktopConfig,
     required this.cursorConfig,
     required this.genericHttpConfig,
+    this.betterAuthSessionToken,
   });
 
-  factory McpProvisionResult.fromJson(Map<String, dynamic> json) {
+  factory McpProvisionResult.fromJson(
+    Map<String, dynamic> json, {
+    String? betterAuthSessionToken,
+  }) {
     final user = json['user'] as Map<String, dynamic>;
     final mcp = json['mcp'] as Map<String, dynamic>;
+    final mcpUrl = mcp['mcpUrl'] as String;
+    final bearerMcpUrl = mcp['bearerMcpUrl'] as String;
+    final tokenPrefix = mcp['tokenPrefix'] as String;
+    final token = mcp['token'] as String?;
+    final tokDisplay =
+        (token != null && token.isNotEmpty) ? token : '$tokenPrefix<your_token>';
+
+    final claudeCfg = mcp['claudeDesktopConfig'] is Map
+        ? Map<String, dynamic>.from(mcp['claudeDesktopConfig'] as Map)
+        : <String, dynamic>{
+            'mcpServers': {
+              'smarttingo': {'url': mcpUrl},
+            },
+          };
+
+    final cursorCfg = mcp['cursorConfig'] is Map
+        ? Map<String, dynamic>.from(mcp['cursorConfig'] as Map)
+        : <String, dynamic>{
+            'mcpServers': {
+              'smarttingo': {
+                'url': bearerMcpUrl,
+                'headers': {'Authorization': 'Bearer $tokDisplay'},
+              },
+            },
+          };
+
+    final genericCfg = mcp['genericHttpConfig'] is Map
+        ? Map<String, dynamic>.from(mcp['genericHttpConfig'] as Map)
+        : <String, dynamic>{
+            'transport': 'streamable-http',
+            'url': mcpUrl,
+            'bearerEndpoint': bearerMcpUrl,
+            'headers': {'Authorization': 'Bearer $tokDisplay'},
+          };
+
     return McpProvisionResult(
       userId: user['id'] as String,
       fullName: user['fullName'] as String,
       email: user['email'] as String?,
       isGuest: user['isGuest'] as bool? ?? true,
       mcpSlug: user['mcpSlug'] as String,
-      mcpUrl: mcp['mcpUrl'] as String,
-      bearerMcpUrl: mcp['bearerMcpUrl'] as String,
-      tokenPrefix: mcp['tokenPrefix'] as String,
-      token: mcp['token'] as String?,
-      claudeDesktopConfig:
-          Map<String, dynamic>.from(mcp['claudeDesktopConfig'] as Map),
-      cursorConfig: Map<String, dynamic>.from(mcp['cursorConfig'] as Map),
-      genericHttpConfig:
-          Map<String, dynamic>.from(mcp['genericHttpConfig'] as Map),
+      mcpUrl: mcpUrl,
+      bearerMcpUrl: bearerMcpUrl,
+      tokenPrefix: tokenPrefix,
+      token: token,
+      claudeDesktopConfig: claudeCfg,
+      cursorConfig: cursorCfg,
+      genericHttpConfig: genericCfg,
+      betterAuthSessionToken: betterAuthSessionToken,
     );
   }
 }
@@ -105,6 +145,32 @@ class McpSyncService {
     );
   }
 
+  Future<String> _resolveBetterAuthBase(String mcpBase) async {
+    try {
+      final cfg = await fetchAuthConfig(baseUrl: mcpBase);
+      final baUrl = cfg['betterAuthUrl'] as String?;
+      if (baUrl != null && baUrl.trim().isNotEmpty) {
+        return _normalizeBase(baUrl);
+      }
+    } catch (_) {}
+    return mcpBase;
+  }
+
+  String? _extractBetterAuthSessionToken(
+    http.Response resp,
+    Map<String, dynamic> body,
+  ) {
+    final fromBody = body['token'] as String?;
+    if (fromBody != null && fromBody.trim().isNotEmpty) {
+      return fromBody.trim();
+    }
+    final fromHeader = resp.headers['set-auth-token'];
+    if (fromHeader != null && fromHeader.trim().isNotEmpty) {
+      return fromHeader.trim();
+    }
+    return null;
+  }
+
   Future<McpProvisionResult> registerUser({
     required String baseUrl,
     required String fullName,
@@ -113,28 +179,41 @@ class McpSyncService {
     String? deviceId,
     String? guestToken,
   }) async {
-    final uri = Uri.parse('${_normalizeBase(baseUrl)}/api/auth/register');
+    final mcpBase = _normalizeBase(baseUrl);
+    final baBase = await _resolveBetterAuthBase(mcpBase);
+    final uri = Uri.parse('$baBase/api/auth/sign-up/email');
     final resp = await _client
         .post(
           uri,
-          headers: const {'Content-Type': 'application/json'},
+          headers: {
+            'Content-Type': 'application/json',
+            'Origin': baBase,
+          },
           body: json.encode({
-            'fullName': fullName,
-            'email': email,
+            'name': fullName.trim(),
+            'email': email.trim(),
             'password': password,
-            'deviceId': deviceId,
-            if (guestToken != null && guestToken.isNotEmpty)
-              'guestToken': guestToken,
           }),
         )
-        .timeout(const Duration(seconds: 8));
+        .timeout(const Duration(seconds: 10));
 
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      final body = _tryDecodeError(resp.body);
-      throw Exception(body ?? 'Registration failed (${resp.statusCode})');
+      final err = _tryDecodeError(resp.body);
+      throw Exception(err ?? 'Registration failed (${resp.statusCode})');
     }
-    return McpProvisionResult.fromJson(
-      json.decode(resp.body) as Map<String, dynamic>,
+
+    final parsedBody = (json.decode(resp.body) as Map?)?.cast<String, dynamic>() ??
+        <String, dynamic>{};
+    final sessionToken = _extractBetterAuthSessionToken(resp, parsedBody);
+    if (sessionToken == null) {
+      throw Exception('Better Auth did not return a session token.');
+    }
+
+    return exchangeBetterAuthSession(
+      baseUrl: mcpBase,
+      sessionToken: sessionToken,
+      deviceId: deviceId,
+      guestToken: guestToken,
     );
   }
 
@@ -142,22 +221,41 @@ class McpSyncService {
     required String baseUrl,
     required String email,
     required String password,
+    String? deviceId,
   }) async {
-    final uri = Uri.parse('${_normalizeBase(baseUrl)}/api/auth/login');
+    final mcpBase = _normalizeBase(baseUrl);
+    final baBase = await _resolveBetterAuthBase(mcpBase);
+    final uri = Uri.parse('$baBase/api/auth/sign-in/email');
     final resp = await _client
         .post(
           uri,
-          headers: const {'Content-Type': 'application/json'},
-          body: json.encode({'email': email, 'password': password}),
+          headers: {
+            'Content-Type': 'application/json',
+            'Origin': baBase,
+          },
+          body: json.encode({
+            'email': email.trim(),
+            'password': password,
+          }),
         )
-        .timeout(const Duration(seconds: 8));
+        .timeout(const Duration(seconds: 10));
 
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      final body = _tryDecodeError(resp.body);
-      throw Exception(body ?? 'Login failed (${resp.statusCode})');
+      final err = _tryDecodeError(resp.body);
+      throw Exception(err ?? 'Login failed (${resp.statusCode})');
     }
-    return McpProvisionResult.fromJson(
-      json.decode(resp.body) as Map<String, dynamic>,
+
+    final parsedBody = (json.decode(resp.body) as Map?)?.cast<String, dynamic>() ??
+        <String, dynamic>{};
+    final sessionToken = _extractBetterAuthSessionToken(resp, parsedBody);
+    if (sessionToken == null) {
+      throw Exception('Better Auth did not return a session token.');
+    }
+
+    return exchangeBetterAuthSession(
+      baseUrl: mcpBase,
+      sessionToken: sessionToken,
+      deviceId: deviceId,
     );
   }
 
@@ -301,14 +399,58 @@ class McpSyncService {
     }
     return McpProvisionResult.fromJson(
       json.decode(resp.body) as Map<String, dynamic>,
+      betterAuthSessionToken: sessionToken,
     );
+  }
+
+  Future<void> signOutBetterAuth({
+    required String baseUrl,
+    String? sessionToken,
+  }) async {
+    if (sessionToken == null || sessionToken.trim().isEmpty) return;
+    final mcpBase = _normalizeBase(baseUrl);
+    final baBase = await _resolveBetterAuthBase(mcpBase);
+    final uri = Uri.parse('$baBase/api/auth/sign-out');
+    await _client
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'Origin': baBase,
+            'Authorization': 'Bearer $sessionToken',
+          },
+          body: '{}',
+        )
+        .timeout(const Duration(seconds: 6))
+        .catchError((_) => http.Response('', 200));
   }
 
   Future<void> deleteAccount({
     required String baseUrl,
     required String token,
+    String? betterAuthSessionToken,
   }) async {
-    final uri = Uri.parse('${_normalizeBase(baseUrl)}/api/users/me');
+    final mcpBase = _normalizeBase(baseUrl);
+    if (betterAuthSessionToken != null &&
+        betterAuthSessionToken.trim().isNotEmpty) {
+      final baBase = await _resolveBetterAuthBase(mcpBase);
+      final baResp = await _client
+          .post(
+            Uri.parse('$baBase/api/auth/delete-user'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Origin': baBase,
+              'Authorization': 'Bearer $betterAuthSessionToken',
+            },
+            body: '{}',
+          )
+          .timeout(const Duration(seconds: 6));
+      if (baResp.statusCode >= 200 && baResp.statusCode < 300) {
+        return;
+      }
+    }
+
+    final uri = Uri.parse('$mcpBase/api/users/me');
     final resp = await _client
         .delete(uri, headers: _authHeaders(token))
         .timeout(const Duration(seconds: 6));
@@ -320,8 +462,11 @@ class McpSyncService {
   String? _tryDecodeError(String body) {
     try {
       final parsed = json.decode(body);
-      if (parsed is Map && parsed['detail'] != null) {
-        return parsed['detail'].toString();
+      if (parsed is Map) {
+        final msg = parsed['message'] ?? parsed['detail'] ?? parsed['error'];
+        if (msg != null && msg.toString().trim().isNotEmpty) {
+          return msg.toString();
+        }
       }
     } catch (_) {}
     return null;

@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../models/task_model.dart';
 import '../providers/task_provider.dart';
 import '../providers/mcp_provider.dart';
+import '../services/app_update_service.dart';
 import '../widgets/task_tile.dart';
 import '../widgets/category_card.dart';
 import '../widgets/delete_confirmation_dialog.dart';
@@ -31,6 +32,98 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _currentTab = 0; // 0: Tasks, 1: Dashboard, 2: Smart, 3: Profile
+  final AppUpdateService _updateService = AppUpdateService();
+  UpdateCheckResult? _availableUpdate;
+  bool _updateBannerDismissed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkAppUpdateOnStartup();
+    });
+  }
+
+  Future<void> _checkAppUpdateOnStartup() async {
+    try {
+      final enabled = await _updateService.isAutoUpdateEnabled();
+      if (!enabled) return;
+      final res = await _updateService.checkForUpdate(silent: true);
+      if (mounted && res.hasUpdate && res.latestRelease != null) {
+        setState(() => _availableUpdate = res);
+      }
+    } catch (_) {
+      // Fail silently offline so Local-First UX is never interrupted
+    }
+  }
+
+  Widget _buildAppUpdateBanner(BuildContext context, UpdateCheckResult res) {
+    final release = res.latestRelease!;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: Colors.teal.shade50,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.system_update_rounded, color: AppColors.primary, size: 19),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Smarttingo v${release.version} is available',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
+                ),
+                Text(
+                  'Installed: v${res.currentVersion}',
+                  style: TextStyle(fontSize: 11, color: Colors.grey[700]),
+                ),
+              ],
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+              elevation: 0,
+            ),
+            onPressed: () => AppUpdateService.showUpdateDialog(
+              context,
+              service: _updateService,
+              check: res,
+            ),
+            child: const Text(
+              'Update',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+            ),
+          ),
+          IconButton(
+            icon: Icon(Icons.close, size: 16, color: Colors.grey[600]),
+            padding: const EdgeInsets.only(left: 4),
+            constraints: const BoxConstraints(),
+            tooltip: 'Dismiss update',
+            onPressed: () => setState(() => _updateBannerDismissed = true),
+          ),
+        ],
+      ),
+    );
+  }
 
   final List<Widget> _screens = [
     const HomeContent(),
@@ -164,6 +257,10 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             if (mcp != null && !mcp.bannerDismissed)
               _buildStickyMcpBanner(context, mcp),
+            if (!_updateBannerDismissed &&
+                _availableUpdate != null &&
+                _availableUpdate!.hasUpdate)
+              _buildAppUpdateBanner(context, _availableUpdate!),
             Expanded(
               child: IndexedStack(
                 index: _currentTab,
@@ -212,6 +309,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       floatingActionButton: _currentTab == 0
           ? FloatingActionButton(
+              heroTag: 'home_add_task_fab',
               onPressed: () async {
                 final result = await Navigator.push(
                   context,

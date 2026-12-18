@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../providers/mcp_provider.dart';
 import '../providers/theme_provider.dart';
+import '../services/app_update_service.dart';
 import '../widgets/mcp_connect_sheet.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -16,9 +17,61 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   final _fullNameController = TextEditingController();
   final _emailController = TextEditingController();
+  final _updateService = AppUpdateService();
   bool _revealToken = false;
   bool _syncedControllers = false;
   final String _selectedLanguage = 'English';
+  String _installedVersion = '0.0.1';
+  bool _autoUpdateEnabled = true;
+  bool _checkingUpdate = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadUpdatePreferences();
+  }
+
+  Future<void> _loadUpdatePreferences() async {
+    final ver = await _updateService.getInstalledVersion();
+    final auto = await _updateService.isAutoUpdateEnabled();
+    if (!mounted) return;
+    setState(() {
+      _installedVersion = ver;
+      _autoUpdateEnabled = auto;
+    });
+  }
+
+  Future<void> _handleManualUpdateCheck() async {
+    if (_checkingUpdate) return;
+    setState(() => _checkingUpdate = true);
+    try {
+      final res = await _updateService.checkForUpdate(silent: false);
+      if (!mounted) return;
+      if (res.error != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(res.error!),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      } else if (res.hasUpdate && res.latestRelease != null) {
+        await AppUpdateService.showUpdateDialog(
+          context,
+          service: _updateService,
+          check: res,
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Smarttingo v${res.currentVersion} is up to date'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -423,6 +476,34 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 icon: Icons.notifications_outlined,
                 title: 'Notifications',
                 trailing: Icon(Icons.chevron_right, color: Colors.grey[400]),
+              ),
+              _buildSettingsRow(
+                icon: Icons.autorenew_rounded,
+                title: 'Auto-check Updates',
+                trailing: Switch(
+                  value: _autoUpdateEnabled,
+                  onChanged: (value) async {
+                    setState(() => _autoUpdateEnabled = value);
+                    await _updateService.setAutoUpdateEnabled(value);
+                  },
+                  activeThumbColor: mainColor,
+                  activeTrackColor: mainColor.withValues(alpha: 0.3),
+                ),
+              ),
+              InkWell(
+                onTap: _checkingUpdate ? null : _handleManualUpdateCheck,
+                borderRadius: BorderRadius.circular(10),
+                child: _buildSettingsRow(
+                  icon: Icons.system_update_outlined,
+                  title: 'Check for Updates (v$_installedVersion)',
+                  trailing: _checkingUpdate
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(Icons.chevron_right, color: Colors.grey[400]),
+                ),
               ),
               const SizedBox(height: 28),
 
